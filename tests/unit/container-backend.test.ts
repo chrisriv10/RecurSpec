@@ -384,26 +384,36 @@ describe("ContainerBackend execution, containment, and cleanup", () => {
   });
 });
 
-async function detectContainerRuntime(): Promise<"docker" | "podman" | null> {
+async function detectLinuxContainerRuntime(): Promise<{ runtime: "docker" | "podman" } | { skipReason: string }> {
+  let sawWindowsOnly = false;
   for (const runtime of ["docker", "podman"] as const) {
     try {
-      await execFileAsync(runtime, ["info"], { timeout: 10000 });
-      return runtime;
+      const info = await execFileAsync(runtime, ["info"], { timeout: 10000 });
+      if (/^\s*OSType:\s*windows\s*$/im.test(info.stdout)) {
+        sawWindowsOnly = true;
+        continue;
+      }
+      return { runtime };
     } catch {
       continue;
     }
   }
-  return null;
+  return {
+    skipReason: sawWindowsOnly
+      ? "SKIP live container test: container daemon runs Windows containers only (node:22-alpine requires Linux containers)."
+      : "SKIP live container test: neither docker nor podman is installed and running on this host."
+  };
 }
 
 describe("container backend live network isolation", () => {
   it("enforces --network=none inside a real container when docker or podman is available", async (ctx) => {
-    const runtime = await detectContainerRuntime();
-    if (!runtime) {
-      console.info("SKIP live container test: neither docker nor podman is installed and running on this host.");
+    const detected = await detectLinuxContainerRuntime();
+    if ("skipReason" in detected) {
+      console.info(detected.skipReason);
       ctx.skip();
       return;
     }
+    const { runtime } = detected;
     const ws = await mkdtemp(path.join(tmpdir(), "rs-live-container-"));
     try {
       const backend = new ContainerBackend({ runtime, image: "node:22-alpine" });
@@ -418,7 +428,7 @@ describe("container backend live network isolation", () => {
         },
         { workspaceDir: ws, cwd: ws, defaultTimeoutMs: 30000, network: "deny" }
       );
-      expect(res.exitCode).toBe(0);
+      expect(res.exitCode, "stderr: " + res.stderr + "\nstdout: " + res.stdout).toBe(0);
       await backend.dispose();
     } finally {
       await rm(ws, { recursive: true, force: true });
