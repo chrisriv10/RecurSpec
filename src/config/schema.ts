@@ -19,6 +19,13 @@ const streamAssertionSchema = z.object({
   matches: z.union([z.string(), z.array(z.string())]).optional()
 });
 
+const strictStreamAssertionSchema = streamAssertionSchema.strict();
+
+const verifyCommandSchema = stepSchema.extend({
+  stdout: strictStreamAssertionSchema.optional(),
+  stderr: strictStreamAssertionSchema.optional()
+}).strict();
+
 const failureSchema = z.object({
   exitCode: z.union([z.number().int(), z.literal("nonzero"), z.literal("zero")]).optional(),
   stdout: streamAssertionSchema.optional(),
@@ -51,7 +58,7 @@ const verifySchema = z.object({
   exitCode: z.union([z.number().int(), z.literal("nonzero"), z.literal("zero")]).optional(),
   stdout: streamAssertionSchema.optional(),
   stderr: streamAssertionSchema.optional(),
-  commands: z.array(stepSchema).optional(),
+  commands: z.array(verifyCommandSchema).optional(),
   files: z
     .object({
       exists: z.array(z.string()).optional(),

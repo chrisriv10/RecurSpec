@@ -63,13 +63,18 @@ export interface JsonAssertion {
 
 export type RecoveryCompletion = "retry" | "goal" | "custom";
 
+export interface VerifyCommandSpec extends StepSpec {
+  stdout?: StreamAssertion;
+  stderr?: StreamAssertion;
+}
+
 export interface VerifySpec {
   mode?: RecoveryCompletion;
   rerunOriginal?: boolean;
   exitCode?: number | "nonzero" | "zero";
   stdout?: StreamAssertion;
   stderr?: StreamAssertion;
-  commands?: StepSpec[];
+  commands?: VerifyCommandSpec[];
   files?: {
     exists?: string[];
     notExists?: string[];

@@ -84,12 +84,6 @@ cases:
       write:
         "a.txt": "x\n"
         "b.txt": "y\n"
-        "check-gone.mjs": |
-          import { execFileSync } from "node:child_process";
-          const branch = process.argv[2];
-          const out = execFileSync("git", ["branch", "--list", branch], { encoding: "utf8" });
-          if (out.trim() !== "") { console.error("branch still exists: " + branch); process.exit(1); }
-          console.log("branch gone: " + branch);
     setup:
       - command: git
         args: [init]
@@ -121,8 +115,10 @@ cases:
     verify:
       mode: goal
       commands:
-        - command: node
-          args: [check-gone.mjs, side]
+        - command: git
+          args: [branch, --list, side]
+          stdout:
+            matches: "^\\s*$"
 
   - name: git-divergent-pull
     description: Three exclusive options means ambiguity, not a guess

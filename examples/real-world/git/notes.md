@@ -13,10 +13,11 @@ Tested against git 2.50.1 (windows). Assertions use stable substrings only.
   two-step recovery. Proves the advice itself works when fully applied.
 - `git-unmerged-branch` (PASS via `verify.mode: goal`): `run 'git branch -D side'` is
   extracted from a `hint:` line and succeeds. Goal verification proves the
-  branch is gone (`git branch --list side` prints nothing) instead of
-  retrying a delete that cannot meaningfully run twice. Retrying the
-  original command here would report PARTIAL_RECOVERY, which misdescribes
-  a completed one-shot operation.
+  branch is gone via a native `verify.commands` output assertion on
+  `git branch --list side` (`stdout.matches: "^\\s*$"`) instead of retrying
+  a delete that cannot meaningfully run twice. Retrying the original command
+  here would report PARTIAL_RECOVERY, which misdescribes a completed one-shot
+  operation.
 - `git-divergent-pull` (AMBIGUOUS_RECOVERY): three mutually exclusive
   `hint: git config pull.rebase ...` options with no way to choose.
 - `git-push-no-remote` (NO_RECOVERY_ADVICE): the advice contains `<name>` /

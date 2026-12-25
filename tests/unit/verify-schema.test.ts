@@ -82,4 +82,58 @@ describe("verify mode validation", () => {
     const res = validateConfigObject(configWithVerify({ mode: "skipRetry" }));
     expect(res.ok).toBe(false);
   });
+
+  it("accepts stdout and stderr assertions on verify.commands", () => {
+    const res = validateConfigObject(
+      configWithVerify({
+        mode: "goal",
+        commands: [
+          {
+            command: "git",
+            args: ["branch", "--list", "side"],
+            stdout: { contains: "", notContains: ["side"], matches: "^\\s*$" },
+            stderr: { contains: ["note"], notContains: "fatal", matches: ["^$"] }
+          }
+        ]
+      })
+    );
+    expect(res.ok).toBe(true);
+  });
+
+  it("rejects unknown assertion keys inside verify.commands stdout/stderr", () => {
+    const badStdout = validateConfigObject(
+      configWithVerify({
+        mode: "goal",
+        commands: [{ command: "tool", stdout: { contain: "ok" } }]
+      })
+    );
+    expect(badStdout.ok).toBe(false);
+    if (!badStdout.ok) {
+      expect(messages(badStdout).join("\n")).toMatch(/unrecognized|contain/i);
+    }
+
+    const badStderr = validateConfigObject(
+      configWithVerify({
+        mode: "custom",
+        commands: [{ command: "tool", stderr: { equals: "err" } }]
+      })
+    );
+    expect(badStderr.ok).toBe(false);
+    if (!badStderr.ok) {
+      expect(messages(badStderr).join("\n")).toMatch(/unrecognized|equals/i);
+    }
+  });
+
+  it("rejects unknown top-level keys on verify.commands steps", () => {
+    const res = validateConfigObject(
+      configWithVerify({
+        mode: "goal",
+        commands: [{ command: "tool", exitCode: 0 }]
+      })
+    );
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(messages(res).join("\n")).toMatch(/unrecognized|exitCode/i);
+    }
+  });
 });

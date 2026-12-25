@@ -100,7 +100,12 @@ export function buildCasePlan(config: RecurSpecConfig, kase: RecoveryCase): Case
     }
     expectations.push(...showStream("stdout", verify?.stdout, "contains"));
     expectations.push(...showStream("stderr", verify?.stderr, "contains"));
-    for (const s of verify?.commands ?? []) expectations.push(showStep(s) + " must succeed");
+    for (const s of verify?.commands ?? []) {
+      const cmd = showStep(s);
+      expectations.push(cmd + " must succeed");
+      expectations.push(...showStream(cmd + " stdout", s.stdout, "contains"));
+      expectations.push(...showStream(cmd + " stderr", s.stderr, "contains"));
+    }
   }
 
   const plan: CasePlan = {

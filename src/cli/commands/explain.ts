@@ -34,7 +34,10 @@ function evidenceLines(kase: RecoveryCase): string[] {
   out.push(...streamLines("stdout", verify?.stdout));
   out.push(...streamLines("stderr", verify?.stderr));
   for (const s of verify?.commands ?? []) {
-    out.push("  run: " + s.command + " " + (s.args ?? []).join(" ") + " (must succeed)");
+    const cmd = s.command + " " + (s.args ?? []).join(" ");
+    out.push("  run: " + cmd + " (must succeed)");
+    out.push(...streamLines(cmd + " stdout", s.stdout));
+    out.push(...streamLines(cmd + " stderr", s.stderr));
   }
   return out;
 }

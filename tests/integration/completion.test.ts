@@ -170,6 +170,91 @@ describe("custom completion", () => {
     expect(result.status).toBe("PASS");
     expect(result.completion.mode).toBe("custom");
   });
+
+  it("passes when verify.commands stdout and stderr assertions match", async () => {
+    const result = await runSingleCase({
+      name: "custom-cmd-output-pass",
+      workspace: {
+        copy: ["demo/acme-cli/**"],
+        write: {
+          "check.mjs": "console.log(\"state=ready\");\nconsole.error(\"notice=none\");\n"
+        }
+      },
+      run: { command: process.execPath, args: acmeArgs("deploy") },
+      failure: { exitCode: "nonzero" as const },
+      recovery: { source: "output" as const },
+      verify: {
+        mode: "custom" as const,
+        commands: [
+          {
+            command: process.execPath,
+            args: ["check.mjs"],
+            stdout: { contains: "state=ready", notContains: "pending", matches: "^state=ready\\r?\\n?$" },
+            stderr: { contains: "notice=none" }
+          }
+        ]
+      }
+    });
+    expect(result.status).toBe("PASS");
+    expect(result.completion).toEqual({ mode: "custom", verified: true });
+  });
+
+  it("marks VERIFY_FAILED with stream detail when verify.commands stdout or stderr assertions fail", async () => {
+    const result = await runSingleCase({
+      name: "custom-cmd-output-fail",
+      workspace: {
+        copy: ["demo/acme-cli/**"],
+        write: {
+          "check.mjs": "console.log(\"state=broken\");\nconsole.error(\"warn=drift\");\n"
+        }
+      },
+      run: { command: process.execPath, args: acmeArgs("deploy") },
+      failure: { exitCode: "nonzero" as const },
+      recovery: { source: "output" as const },
+      verify: {
+        mode: "custom" as const,
+        commands: [
+          {
+            command: process.execPath,
+            args: ["check.mjs"],
+            stdout: { contains: "state=ready" },
+            stderr: { notContains: "warn=drift" }
+          }
+        ]
+      }
+    });
+    expect(result.status).toBe("VERIFY_FAILED");
+    const messages = result.verification.filter((v) => !v.ok).map((v) => v.message).join("\n");
+    expect(messages).toContain("verify command stdout should contain \"state=ready\"");
+    expect(messages).toContain("verify command stderr should not contain \"warn=drift\"");
+  });
+
+  it("still requires exit code 0 when verify.commands stdout assertion matches", async () => {
+    const result = await runSingleCase({
+      name: "custom-cmd-nonzero-fail",
+      workspace: {
+        copy: ["demo/acme-cli/**"],
+        write: {
+          "check.mjs": "console.log(\"state=ready\");\nprocess.exit(4);\n"
+        }
+      },
+      run: { command: process.execPath, args: acmeArgs("deploy") },
+      failure: { exitCode: "nonzero" as const },
+      recovery: { source: "output" as const },
+      verify: {
+        mode: "custom" as const,
+        commands: [
+          {
+            command: process.execPath,
+            args: ["check.mjs"],
+            stdout: { contains: "state=ready" }
+          }
+        ]
+      }
+    });
+    expect(result.status).toBe("VERIFY_FAILED");
+    expect(result.verification.some((v) => !v.ok && v.message.includes("with exit 4"))).toBe(true);
+  });
 });
 
 describe("completion reporters", () => {

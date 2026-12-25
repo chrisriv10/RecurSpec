@@ -37168,6 +37168,11 @@ var streamAssertionSchema = external_exports.object({
   notContains: external_exports.union([external_exports.string(), external_exports.array(external_exports.string())]).optional(),
   matches: external_exports.union([external_exports.string(), external_exports.array(external_exports.string())]).optional()
 });
+var strictStreamAssertionSchema = streamAssertionSchema.strict();
+var verifyCommandSchema = stepSchema.extend({
+  stdout: strictStreamAssertionSchema.optional(),
+  stderr: strictStreamAssertionSchema.optional()
+}).strict();
 var failureSchema = external_exports.object({
   exitCode: external_exports.union([external_exports.number().int(), external_exports.literal("nonzero"), external_exports.literal("zero")]).optional(),
   stdout: streamAssertionSchema.optional(),
@@ -37195,7 +37200,7 @@ var verifySchema = external_exports.object({
   exitCode: external_exports.union([external_exports.number().int(), external_exports.literal("nonzero"), external_exports.literal("zero")]).optional(),
   stdout: streamAssertionSchema.optional(),
   stderr: streamAssertionSchema.optional(),
-  commands: external_exports.array(stepSchema).optional(),
+  commands: external_exports.array(verifyCommandSchema).optional(),
   files: external_exports.object({
     exists: external_exports.array(external_exports.string()).optional(),
     notExists: external_exports.array(external_exports.string()).optional()
@@ -45662,14 +45667,31 @@ async function verifyCompletion(verify, deps) {
     }
   }
   for (const step of verify.commands ?? []) {
+    const label = displayCommand(step.command, step.args ?? []);
     try {
       const r = await deps.runStep(step);
-      const ok = r.exitCode === 0;
-      details.push({
-        ok,
-        kind: "command",
-        message: ok ? "Postcondition command passed: " + displayCommand(step.command, step.args ?? []) : "Postcondition command failed (" + displayCommand(step.command, step.args ?? []) + ") with exit " + String(r.exitCode)
-      });
+      const failures = [];
+      if (r.exitCode !== 0) {
+        failures.push(
+          "Postcondition command failed (" + label + ") with exit " + String(r.exitCode)
+        );
+      }
+      const outCheck = checkStream("verify command stdout", r.stdout, step.stdout);
+      const errCheck = checkStream("verify command stderr", r.stderr, step.stderr);
+      for (const message of [...outCheck.messages, ...errCheck.messages]) {
+        failures.push("Postcondition command failed (" + label + "): " + message);
+      }
+      if (failures.length === 0) {
+        details.push({
+          ok: true,
+          kind: "command",
+          message: "Postcondition command passed: " + label
+        });
+      } else {
+        for (const message of failures) {
+          details.push({ ok: false, kind: "command", message });
+        }
+      }
     } catch (err) {
       details.push({ ok: false, kind: "command", message: "Postcondition command threw: " + String(err.message) });
     }
@@ -46429,7 +46451,12 @@ function buildCasePlan(config, kase) {
     }
     expectations.push(...showStream("stdout", verify?.stdout, "contains"));
     expectations.push(...showStream("stderr", verify?.stderr, "contains"));
-    for (const s of verify?.commands ?? []) expectations.push(showStep(s) + " must succeed");
+    for (const s of verify?.commands ?? []) {
+      const cmd = showStep(s);
+      expectations.push(cmd + " must succeed");
+      expectations.push(...showStream(cmd + " stdout", s.stdout, "contains"));
+      expectations.push(...showStream(cmd + " stderr", s.stderr, "contains"));
+    }
   }
   const plan = {
     name: kase.name,

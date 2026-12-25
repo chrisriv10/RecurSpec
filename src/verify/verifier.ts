@@ -54,16 +54,31 @@ export async function verifyCompletion(verify: VerifySpec, deps: VerifyDeps): Pr
   }
 
   for (const step of verify.commands ?? []) {
+    const label = displayCommand(step.command, step.args ?? []);
     try {
       const r = await deps.runStep(step);
-      const ok = r.exitCode === 0;
-      details.push({
-        ok,
-        kind: "command",
-        message: ok
-          ? "Postcondition command passed: " + displayCommand(step.command, step.args ?? [])
-          : "Postcondition command failed (" + displayCommand(step.command, step.args ?? []) + ") with exit " + String(r.exitCode)
-      });
+      const failures: string[] = [];
+      if (r.exitCode !== 0) {
+        failures.push(
+          "Postcondition command failed (" + label + ") with exit " + String(r.exitCode)
+        );
+      }
+      const outCheck = checkStream("verify command stdout", r.stdout, step.stdout);
+      const errCheck = checkStream("verify command stderr", r.stderr, step.stderr);
+      for (const message of [...outCheck.messages, ...errCheck.messages]) {
+        failures.push("Postcondition command failed (" + label + "): " + message);
+      }
+      if (failures.length === 0) {
+        details.push({
+          ok: true,
+          kind: "command",
+          message: "Postcondition command passed: " + label
+        });
+      } else {
+        for (const message of failures) {
+          details.push({ ok: false, kind: "command", message });
+        }
+      }
     } catch (err) {
       details.push({ ok: false, kind: "command", message: "Postcondition command threw: " + String((err as Error).message) });
     }

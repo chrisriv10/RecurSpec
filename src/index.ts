@@ -8,6 +8,7 @@ export type {
   RecurSpecConfig,
   RecoveryCase,
   VerifySpec,
+  VerifyCommandSpec,
   StepSpec,
   FailureSpec,
   SafetySpec,
