@@ -62,11 +62,13 @@ export interface CandidateExplanation {
   rank: number;
   selected: boolean;
   reason: string;
+  rank_reason?: string;
 }
 
 export interface RecoveryDecision {
   kind: "none" | "single" | "sequence" | "steps" | "ambiguous";
   evidence?: string;
+  ambiguity_reason?: string;
   candidates: CandidateExplanation[];
 }
 

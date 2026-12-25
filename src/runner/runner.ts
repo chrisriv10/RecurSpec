@@ -88,8 +88,10 @@ export async function runCase(
   let selectedAdvice: ExtractedAdvice | null = null;
   let decisionKind: RecoveryDecision["kind"] | null = null;
   let decisionEvidence: string | undefined;
+  let decisionAmbiguityReason: string | undefined;
   let decisionRanked: ExtractedAdvice[] = [];
   let decisionSelected: ExtractedAdvice[] = [];
+  let effectiveEnv: Record<string, string> = {};
   let failureMatched = false;
   let failureDetail: string | undefined;
   let blockedReason: string | undefined;
@@ -111,12 +113,48 @@ export async function runCase(
       }
     }
     const secrets = kase.secrets ?? [];
-    const caseEnv = initialFailure ? buildCaseEnv(config, kase) : {};
-    const mask = (cmd: ExecutedCommand): ExecutedCommand => ({
+    const maskText = (text: string): string => maskSecrets(text, secrets, effectiveEnv);
+    const maskOpt = (text: string | undefined): string | undefined =>
+      text === undefined ? undefined : maskText(text);
+    const maskCmd = (cmd: ExecutedCommand): ExecutedCommand => ({
       ...cmd,
-      stdout: maskSecrets(cmd.stdout, secrets, caseEnv),
-      stderr: maskSecrets(cmd.stderr, secrets, caseEnv)
+      command: maskText(cmd.command),
+      args: cmd.args.map(maskText),
+      stdout: maskText(cmd.stdout),
+      stderr: maskText(cmd.stderr)
     });
+    const maskAdvice = (advice: ExtractedAdvice): ExtractedAdvice => ({
+      ...advice,
+      command: maskText(advice.command),
+      args: advice.args.map(maskText),
+      raw: maskText(advice.raw),
+      ...(advice.group ? { group: { ...advice.group, evidence: maskText(advice.group.evidence) } } : {})
+    });
+    const maskDecision = (decision: RecoveryDecision): RecoveryDecision => ({
+      ...decision,
+      ...(decision.evidence !== undefined ? { evidence: maskText(decision.evidence) } : {}),
+      ...(decision.ambiguity_reason !== undefined ? { ambiguity_reason: maskText(decision.ambiguity_reason) } : {}),
+      candidates: decision.candidates.map((candidate) => ({
+        ...candidate,
+        command: maskText(candidate.command),
+        args: candidate.args.map(maskText),
+        reason: maskText(candidate.reason),
+        ...(candidate.rank_reason !== undefined ? { rank_reason: maskText(candidate.rank_reason) } : {})
+      }))
+    });
+    const rawTrace = graph.trace();
+    const maskedTrace = {
+      nodes: rawTrace.nodes.map((node) => ({
+        ...node,
+        label: maskText(node.label),
+        ...(node.detail !== undefined ? { detail: maskText(node.detail) } : {})
+      })),
+      edges: rawTrace.edges.map((edge) => ({
+        ...edge,
+        ...(edge.label !== undefined ? { label: maskText(edge.label) } : {})
+      })),
+      path: rawTrace.path.map(maskText)
+    };
     const result: CaseResult = {
       name: kase.name,
       description: kase.description,
@@ -124,22 +162,30 @@ export async function runCase(
       status: finalStatus,
       durationMs: Date.now() - started,
       hops: recoverySteps.length,
-      originalCommand: displayCommand(kase.run.command, kase.run.args ?? []),
-      initialFailure: initialFailure ? mask(initialFailure) : null,
+      originalCommand: maskText(displayCommand(kase.run.command, kase.run.args ?? [])),
+      initialFailure: initialFailure ? maskCmd(initialFailure) : null,
       failureMatched,
-      failureDetail,
-      extractedAdvice,
-      selectedAdvice,
-      recoverySteps: recoverySteps.map(mask),
-      blockedReason,
-      safetyEvaluations,
-      verification,
+      failureDetail: maskOpt(failureDetail),
+      extractedAdvice: extractedAdvice.map(maskAdvice),
+      selectedAdvice: selectedAdvice ? maskAdvice(selectedAdvice) : null,
+      recoverySteps: recoverySteps.map(maskCmd),
+      blockedReason: maskOpt(blockedReason),
+      safetyEvaluations: safetyEvaluations.map((entry) => ({
+        ...entry,
+        command: maskText(entry.command),
+        args: entry.args.map(maskText),
+        reason: maskText(entry.reason)
+      })),
+      verification: verification.map((entry) => ({
+        ...entry,
+        message: maskText(entry.message)
+      })),
       verifyOk: verification.length === 0 ? finalStatus === "PASS" : verification.every((v) => v.ok),
       completion: { mode, verified: finalStatus === "PASS" },
-      trace: graph.trace(),
-      warnings,
+      trace: maskedTrace,
+      warnings: warnings.map(maskText),
       workspace: workspacePath,
-      error: errorDetail
+      error: maskOpt(errorDetail)
     };
     if (decisionKind !== null) {
       let ranked = decisionRanked;
@@ -164,19 +210,27 @@ export async function runCase(
       } else if (decisionKind === "single" && decisionSelected[0]) {
         selection = { kind: "single", candidate: decisionSelected[0] } as const;
       } else if (decisionKind === "ambiguous") {
-        selection = { kind: "ambiguous", candidates: decisionRanked, evidence: decisionEvidence } as const;
+        selection = {
+          kind: "ambiguous",
+          candidates: decisionRanked,
+          evidence: decisionEvidence,
+          ambiguityReason: decisionAmbiguityReason
+        } as const;
       } else {
         selection = { kind: "none" } as const;
       }
-      result.decision = buildDecision(
-        decisionKind,
-        selection,
-        ranked,
-        {
-          prefer: kase.recovery?.prefer ?? ["stderr", "stdout"],
-          originalCommand: kase.run.command
-        },
-        decisionEvidence
+      result.decision = maskDecision(
+        buildDecision(
+          decisionKind,
+          selection,
+          ranked,
+          {
+            prefer: kase.recovery?.prefer ?? ["stderr", "stdout"],
+            originalCommand: kase.run.command
+          },
+          decisionEvidence,
+          decisionKind === "ambiguous" ? decisionAmbiguityReason : undefined
+        )
       );
     }
     return result;
@@ -190,9 +244,11 @@ export async function runCase(
   }
 
   let caseEnv = buildCaseEnv(config, kase);
+  effectiveEnv = caseEnv;
   try {
     const mutated = await applyMutations(workspace.dir, kase.mutate, caseEnv);
     caseEnv = mutated.env;
+    effectiveEnv = caseEnv;
   } catch (err) {
     errorDetail = "Mutation setup failed: " + String((err as Error).message);
     return finish("INTERNAL_ERROR");
@@ -503,6 +559,7 @@ export async function runCase(
         decisionRanked = selected.candidates;
         decisionSelected = [];
         decisionEvidence = selected.evidence;
+        decisionAmbiguityReason = selected.ambiguityReason;
         return "AMBIGUOUS_RECOVERY";
       }
       // The failed step invalidates the rest of the current required path.
@@ -545,6 +602,7 @@ export async function runCase(
     decisionKind = "ambiguous";
     decisionRanked = plan.candidates;
     decisionEvidence = plan.evidence;
+    decisionAmbiguityReason = plan.ambiguityReason;
     return finishWithTeardown("AMBIGUOUS_RECOVERY");
   }
 
@@ -601,6 +659,7 @@ export async function runCase(
           decisionRanked = selected.candidates;
           decisionSelected = [];
           decisionEvidence = selected.evidence;
+          decisionAmbiguityReason = selected.ambiguityReason;
           return finishWithTeardown("AMBIGUOUS_RECOVERY");
         }
         if (selected.kind === "none") {

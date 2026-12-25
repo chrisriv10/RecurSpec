@@ -38009,22 +38009,33 @@ function selectCandidate(ranked, options = {}) {
   if (group && group.relation === "alternative" && group.size > 1) {
     const members = groupMembers(ranked, group.id);
     const extras = ranked.filter((candidate) => candidate.group?.id !== group.id).slice(0, Math.max(0, 5 - members.length));
-    return { kind: "ambiguous", candidates: [...members, ...extras].slice(0, 5), evidence: group.evidence };
+    return {
+      kind: "ambiguous",
+      candidates: [...members, ...extras].slice(0, 5),
+      evidence: group.evidence,
+      ambiguityReason: "mutually exclusive alternatives (" + members.length + " options): " + group.evidence
+    };
   }
   if (group && group.relation === "sequence" && group.size > 1) {
     const members = groupMembers(ranked, group.id);
     if (members.length === group.size) {
       return { kind: "sequence", candidates: members, evidence: group.evidence };
     }
+    const evidence = "recovery sequence could not be reconstructed completely";
     return {
       kind: "ambiguous",
       candidates: members.length > 0 ? members : ranked.slice(0, 5),
-      evidence: "recovery sequence could not be reconstructed completely"
+      evidence,
+      ambiguityReason: evidence + " (" + members.length + " of " + group.size + " steps extracted)"
     };
   }
   if (ranked.length === 1) return { kind: "single", candidate: top };
   if (top.confidence < 0.8) {
-    return { kind: "ambiguous", candidates: ranked.slice(0, 5) };
+    return {
+      kind: "ambiguous",
+      candidates: ranked.slice(0, 5),
+      ambiguityReason: "top candidate confidence " + top.confidence.toFixed(2) + " is below threshold 0.80 across " + ranked.length + " candidate(s)"
+    };
   }
   const runnerUp = ranked[1];
   const sameCommand = runnerUp.command === top.command && runnerUp.args.join(" ") === top.args.join(" ");
@@ -38034,7 +38045,11 @@ function selectCandidate(ranked, options = {}) {
     if (runnerUp.source !== top.source && prefer[0] === top.source) {
       return { kind: "single", candidate: top };
     }
-    return { kind: "ambiguous", candidates: ranked.slice(0, 5) };
+    return {
+      kind: "ambiguous",
+      candidates: ranked.slice(0, 5),
+      ambiguityReason: "equally confident candidates (" + top.confidence.toFixed(2) + " vs " + runnerUp.confidence.toFixed(2) + ") with no decisive tie-breaker"
+    };
   }
   return { kind: "single", candidate: top };
 }
@@ -38052,6 +38067,10 @@ function rankingReason(candidate, options) {
     bits.push(candidate.group.relation + " group: " + candidate.group.evidence);
   }
   return bits.join("; ");
+}
+function candidateRankReason(candidate, options) {
+  const origin = candidate.pattern + ", " + candidate.source + " line " + candidate.line;
+  return origin + "; " + rankingReason(candidate, options);
 }
 function explainCandidates(ranked, selection, options = {}) {
   const selectedKeys = selection.kind === "single" ? /* @__PURE__ */ new Set([adviceKey(selection.candidate)]) : selection.kind === "sequence" ? new Set(selection.candidates.map(adviceKey)) : /* @__PURE__ */ new Set();
@@ -38087,16 +38106,21 @@ function explainCandidates(ranked, selection, options = {}) {
       confidence: candidate.confidence,
       rank: index + 1,
       selected,
-      reason: rankingReason(candidate, options) + ". " + decision
+      reason: rankingReason(candidate, options) + ". " + decision,
+      rank_reason: candidateRankReason(candidate, options)
     };
   });
 }
-function buildDecision(kind, selection, ranked, options = {}, evidence) {
+function buildDecision(kind, selection, ranked, options = {}, evidence, ambiguityReason) {
   const decision = {
     kind,
     candidates: explainCandidates(ranked, selection, options)
   };
   if (evidence !== void 0) decision.evidence = evidence;
+  if (kind === "ambiguous") {
+    const reason = ambiguityReason ?? (selection.kind === "ambiguous" ? selection.ambiguityReason : void 0);
+    if (reason !== void 0) decision.ambiguity_reason = reason;
+  }
   return decision;
 }
 
@@ -38118,7 +38142,14 @@ function deriveRecoveryPlan(kase, failure, options) {
       if (selected2.kind === "sequence") {
         return { kind: "sequence", candidates: selected2.candidates, evidence: selected2.evidence, all: ranked2 };
       }
-      if (selected2.kind === "ambiguous") return { kind: "ambiguous", candidates: selected2.candidates, evidence: selected2.evidence };
+      if (selected2.kind === "ambiguous") {
+        return {
+          kind: "ambiguous",
+          candidates: selected2.candidates,
+          evidence: selected2.evidence,
+          ambiguityReason: selected2.ambiguityReason
+        };
+      }
       return { kind: "none", all: [] };
     }
     return { kind: "none", all: [] };
@@ -38135,7 +38166,14 @@ function deriveRecoveryPlan(kase, failure, options) {
   if (selected.kind === "sequence") {
     return { kind: "sequence", candidates: selected.candidates, evidence: selected.evidence, all: ranked };
   }
-  if (selected.kind === "ambiguous") return { kind: "ambiguous", candidates: selected.candidates, evidence: selected.evidence };
+  if (selected.kind === "ambiguous") {
+    return {
+      kind: "ambiguous",
+      candidates: selected.candidates,
+      evidence: selected.evidence,
+      ambiguityReason: selected.ambiguityReason
+    };
+  }
   return { kind: "none", all: ranked };
 }
 function parseStructuredRecovery(stdout, stderr) {
@@ -45770,8 +45808,10 @@ async function runCase(config, kase, ctx) {
   let selectedAdvice = null;
   let decisionKind = null;
   let decisionEvidence;
+  let decisionAmbiguityReason;
   let decisionRanked = [];
   let decisionSelected = [];
+  let effectiveEnv = {};
   let failureMatched = false;
   let failureDetail;
   let blockedReason;
@@ -45792,12 +45832,47 @@ async function runCase(config, kase, ctx) {
       }
     }
     const secrets = kase.secrets ?? [];
-    const caseEnv2 = initialFailure ? buildCaseEnv(config, kase) : {};
-    const mask = (cmd) => ({
+    const maskText = (text) => maskSecrets(text, secrets, effectiveEnv);
+    const maskOpt = (text) => text === void 0 ? void 0 : maskText(text);
+    const maskCmd = (cmd) => ({
       ...cmd,
-      stdout: maskSecrets(cmd.stdout, secrets, caseEnv2),
-      stderr: maskSecrets(cmd.stderr, secrets, caseEnv2)
+      command: maskText(cmd.command),
+      args: cmd.args.map(maskText),
+      stdout: maskText(cmd.stdout),
+      stderr: maskText(cmd.stderr)
     });
+    const maskAdvice = (advice) => ({
+      ...advice,
+      command: maskText(advice.command),
+      args: advice.args.map(maskText),
+      raw: maskText(advice.raw),
+      ...advice.group ? { group: { ...advice.group, evidence: maskText(advice.group.evidence) } } : {}
+    });
+    const maskDecision = (decision) => ({
+      ...decision,
+      ...decision.evidence !== void 0 ? { evidence: maskText(decision.evidence) } : {},
+      ...decision.ambiguity_reason !== void 0 ? { ambiguity_reason: maskText(decision.ambiguity_reason) } : {},
+      candidates: decision.candidates.map((candidate) => ({
+        ...candidate,
+        command: maskText(candidate.command),
+        args: candidate.args.map(maskText),
+        reason: maskText(candidate.reason),
+        ...candidate.rank_reason !== void 0 ? { rank_reason: maskText(candidate.rank_reason) } : {}
+      }))
+    });
+    const rawTrace = graph.trace();
+    const maskedTrace = {
+      nodes: rawTrace.nodes.map((node) => ({
+        ...node,
+        label: maskText(node.label),
+        ...node.detail !== void 0 ? { detail: maskText(node.detail) } : {}
+      })),
+      edges: rawTrace.edges.map((edge) => ({
+        ...edge,
+        ...edge.label !== void 0 ? { label: maskText(edge.label) } : {}
+      })),
+      path: rawTrace.path.map(maskText)
+    };
     const result = {
       name: kase.name,
       description: kase.description,
@@ -45805,22 +45880,30 @@ async function runCase(config, kase, ctx) {
       status: finalStatus,
       durationMs: Date.now() - started,
       hops: recoverySteps.length,
-      originalCommand: displayCommand(kase.run.command, kase.run.args ?? []),
-      initialFailure: initialFailure ? mask(initialFailure) : null,
+      originalCommand: maskText(displayCommand(kase.run.command, kase.run.args ?? [])),
+      initialFailure: initialFailure ? maskCmd(initialFailure) : null,
       failureMatched,
-      failureDetail,
-      extractedAdvice,
-      selectedAdvice,
-      recoverySteps: recoverySteps.map(mask),
-      blockedReason,
-      safetyEvaluations,
-      verification,
+      failureDetail: maskOpt(failureDetail),
+      extractedAdvice: extractedAdvice.map(maskAdvice),
+      selectedAdvice: selectedAdvice ? maskAdvice(selectedAdvice) : null,
+      recoverySteps: recoverySteps.map(maskCmd),
+      blockedReason: maskOpt(blockedReason),
+      safetyEvaluations: safetyEvaluations.map((entry) => ({
+        ...entry,
+        command: maskText(entry.command),
+        args: entry.args.map(maskText),
+        reason: maskText(entry.reason)
+      })),
+      verification: verification.map((entry) => ({
+        ...entry,
+        message: maskText(entry.message)
+      })),
       verifyOk: verification.length === 0 ? finalStatus === "PASS" : verification.every((v) => v.ok),
       completion: { mode, verified: finalStatus === "PASS" },
-      trace: graph.trace(),
-      warnings,
+      trace: maskedTrace,
+      warnings: warnings.map(maskText),
       workspace: workspacePath,
-      error: errorDetail
+      error: maskOpt(errorDetail)
     };
     if (decisionKind !== null) {
       let ranked = decisionRanked;
@@ -45843,19 +45926,27 @@ async function runCase(config, kase, ctx) {
       } else if (decisionKind === "single" && decisionSelected[0]) {
         selection = { kind: "single", candidate: decisionSelected[0] };
       } else if (decisionKind === "ambiguous") {
-        selection = { kind: "ambiguous", candidates: decisionRanked, evidence: decisionEvidence };
+        selection = {
+          kind: "ambiguous",
+          candidates: decisionRanked,
+          evidence: decisionEvidence,
+          ambiguityReason: decisionAmbiguityReason
+        };
       } else {
         selection = { kind: "none" };
       }
-      result.decision = buildDecision(
-        decisionKind,
-        selection,
-        ranked,
-        {
-          prefer: kase.recovery?.prefer ?? ["stderr", "stdout"],
-          originalCommand: kase.run.command
-        },
-        decisionEvidence
+      result.decision = maskDecision(
+        buildDecision(
+          decisionKind,
+          selection,
+          ranked,
+          {
+            prefer: kase.recovery?.prefer ?? ["stderr", "stdout"],
+            originalCommand: kase.run.command
+          },
+          decisionEvidence,
+          decisionKind === "ambiguous" ? decisionAmbiguityReason : void 0
+        )
       );
     }
     return result;
@@ -45867,9 +45958,11 @@ async function runCase(config, kase, ctx) {
     return finish("INTERNAL_ERROR");
   }
   let caseEnv = buildCaseEnv(config, kase);
+  effectiveEnv = caseEnv;
   try {
     const mutated = await applyMutations(workspace.dir, kase.mutate, caseEnv);
     caseEnv = mutated.env;
+    effectiveEnv = caseEnv;
   } catch (err) {
     errorDetail = "Mutation setup failed: " + String(err.message);
     return finish("INTERNAL_ERROR");
@@ -46120,6 +46213,7 @@ async function runCase(config, kase, ctx) {
         decisionRanked = selected.candidates;
         decisionSelected = [];
         decisionEvidence = selected.evidence;
+        decisionAmbiguityReason = selected.ambiguityReason;
         return "AMBIGUOUS_RECOVERY";
       }
       pending.length = 0;
@@ -46159,6 +46253,7 @@ async function runCase(config, kase, ctx) {
     decisionKind = "ambiguous";
     decisionRanked = plan.candidates;
     decisionEvidence = plan.evidence;
+    decisionAmbiguityReason = plan.ambiguityReason;
     return finishWithTeardown("AMBIGUOUS_RECOVERY");
   }
   if (plan.kind === "steps") {
@@ -46210,6 +46305,7 @@ async function runCase(config, kase, ctx) {
           decisionRanked = selected.candidates;
           decisionSelected = [];
           decisionEvidence = selected.evidence;
+          decisionAmbiguityReason = selected.ambiguityReason;
           return finishWithTeardown("AMBIGUOUS_RECOVERY");
         }
         if (selected.kind === "none") {
@@ -46571,6 +46667,9 @@ function failureBody(c3) {
   parts.push("Recovery chain: " + recoveryChain(c3));
   if (c3.decision) {
     parts.push("Recovery decision: " + c3.decision.kind + (c3.decision.evidence ? " - " + c3.decision.evidence : ""));
+    if (c3.decision.ambiguity_reason) {
+      parts.push("Ambiguity: " + c3.decision.ambiguity_reason);
+    }
     for (const candidate of c3.decision.candidates.filter((item) => !item.selected).slice(0, 5)) {
       parts.push(
         "Candidate rejected: " + [candidate.command, ...candidate.args].join(" ") + " (" + candidate.reason + ")"
@@ -46613,7 +46712,8 @@ function renderMarkdown(result) {
         return "`" + cmd + "`";
       });
       const extra = c3.extractedAdvice.length > 5 ? " (+" + (c3.extractedAdvice.length - 5) + " more)" : "";
-      const evidence = c3.decision?.evidence ? " - " + c3.decision.evidence : "";
+      const rationale = c3.decision?.ambiguity_reason ?? c3.decision?.evidence;
+      const evidence = rationale ? " - " + rationale : "";
       recovery = c3.status + " after `" + chain + "`: " + candidates.join(", ") + extra + evidence;
     } else {
       recovery = c3.status + " after `" + chain + "`";

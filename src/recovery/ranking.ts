@@ -38,7 +38,7 @@ export type SelectionOutcome =
   | { kind: "none" }
   | { kind: "single"; candidate: ExtractedAdvice }
   | { kind: "sequence"; candidates: ExtractedAdvice[]; evidence: string }
-  | { kind: "ambiguous"; candidates: ExtractedAdvice[]; evidence?: string };
+  | { kind: "ambiguous"; candidates: ExtractedAdvice[]; evidence?: string; ambiguityReason?: string };
 
 const AMBIGUITY_EPSILON = 0.05;
 
@@ -61,7 +61,12 @@ export function selectCandidate(
   if (group && group.relation === "alternative" && group.size > 1) {
     const members = groupMembers(ranked, group.id);
     const extras = ranked.filter((candidate) => candidate.group?.id !== group.id).slice(0, Math.max(0, 5 - members.length));
-    return { kind: "ambiguous", candidates: [...members, ...extras].slice(0, 5), evidence: group.evidence };
+    return {
+      kind: "ambiguous",
+      candidates: [...members, ...extras].slice(0, 5),
+      evidence: group.evidence,
+      ambiguityReason: "mutually exclusive alternatives (" + members.length + " options): " + group.evidence
+    };
   }
 
   // A required sequence is executed in group order. This is only possible when
@@ -71,16 +76,23 @@ export function selectCandidate(
     if (members.length === group.size) {
       return { kind: "sequence", candidates: members, evidence: group.evidence };
     }
+    const evidence = "recovery sequence could not be reconstructed completely";
     return {
       kind: "ambiguous",
       candidates: members.length > 0 ? members : ranked.slice(0, 5),
-      evidence: "recovery sequence could not be reconstructed completely"
+      evidence,
+      ambiguityReason: evidence + " (" + members.length + " of " + group.size + " steps extracted)"
     };
   }
 
   if (ranked.length === 1) return { kind: "single", candidate: top };
   if (top.confidence < 0.8) {
-    return { kind: "ambiguous", candidates: ranked.slice(0, 5) };
+    return {
+      kind: "ambiguous",
+      candidates: ranked.slice(0, 5),
+      ambiguityReason:
+        "top candidate confidence " + top.confidence.toFixed(2) + " is below threshold 0.80 across " + ranked.length + " candidate(s)"
+    };
   }
   const runnerUp = ranked[1] as ExtractedAdvice;
   const sameCommand = runnerUp.command === top.command && runnerUp.args.join(" ") === top.args.join(" ");
@@ -90,7 +102,12 @@ export function selectCandidate(
     if (runnerUp.source !== top.source && prefer[0] === top.source) {
       return { kind: "single", candidate: top };
     }
-    return { kind: "ambiguous", candidates: ranked.slice(0, 5) };
+    return {
+      kind: "ambiguous",
+      candidates: ranked.slice(0, 5),
+      ambiguityReason:
+        "equally confident candidates (" + top.confidence.toFixed(2) + " vs " + runnerUp.confidence.toFixed(2) + ") with no decisive tie-breaker"
+    };
   }
   return { kind: "single", candidate: top };
 }
@@ -110,6 +127,11 @@ function rankingReason(candidate: ExtractedAdvice, options: RankOptions): string
     bits.push(candidate.group.relation + " group: " + candidate.group.evidence);
   }
   return bits.join("; ");
+}
+
+function candidateRankReason(candidate: ExtractedAdvice, options: RankOptions): string {
+  const origin = candidate.pattern + ", " + candidate.source + " line " + candidate.line;
+  return origin + "; " + rankingReason(candidate, options);
 }
 
 // Explains ranking and selection for JSON/terminal diagnostics. Ranking stays
@@ -165,7 +187,8 @@ export function explainCandidates(
       confidence: candidate.confidence,
       rank: index + 1,
       selected,
-      reason: rankingReason(candidate, options) + ". " + decision
+      reason: rankingReason(candidate, options) + ". " + decision,
+      rank_reason: candidateRankReason(candidate, options)
     };
   });
 }
@@ -175,12 +198,17 @@ export function buildDecision(
   selection: SelectionOutcome,
   ranked: ExtractedAdvice[],
   options: RankOptions = {},
-  evidence?: string
+  evidence?: string,
+  ambiguityReason?: string
 ): RecoveryDecision {
   const decision: RecoveryDecision = {
     kind,
     candidates: explainCandidates(ranked, selection, options)
   };
   if (evidence !== undefined) decision.evidence = evidence;
+  if (kind === "ambiguous") {
+    const reason = ambiguityReason ?? (selection.kind === "ambiguous" ? selection.ambiguityReason : undefined);
+    if (reason !== undefined) decision.ambiguity_reason = reason;
+  }
   return decision;
 }

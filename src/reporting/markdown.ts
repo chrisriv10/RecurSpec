@@ -25,7 +25,8 @@ export function renderMarkdown(result: RunResult): string {
         return "`" + cmd + "`";
       });
       const extra = c.extractedAdvice.length > 5 ? " (+" + (c.extractedAdvice.length - 5) + " more)" : "";
-      const evidence = c.decision?.evidence ? " - " + c.decision.evidence : "";
+      const rationale = c.decision?.ambiguity_reason ?? c.decision?.evidence;
+      const evidence = rationale ? " - " + rationale : "";
       recovery = c.status + " after `" + chain + "`: " + candidates.join(", ") + extra + evidence;
     } else {
       recovery = c.status + " after `" + chain + "`";

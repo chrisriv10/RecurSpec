@@ -87,6 +87,59 @@ describe("reporters", () => {
     expect(md).toContain("three exclusive options");
   });
 
+  it("markdown surfaces ambiguity_reason when evidence is absent", () => {
+    const ambiguous = stubCase({
+      name: "tie-case",
+      status: "AMBIGUOUS_RECOVERY",
+      originalCommand: "acme sync",
+      extractedAdvice: [
+        { command: "acme", args: ["a"], raw: "acme a", source: "stderr", line: 2, confidence: 0.85, pattern: "hint-colon" },
+        { command: "acme", args: ["b"], raw: "acme b", source: "stderr", line: 3, confidence: 0.85, pattern: "hint-colon" }
+      ],
+      decision: {
+        kind: "ambiguous",
+        ambiguity_reason: "equally confident candidates (0.85 vs 0.85) with no decisive tie-breaker",
+        candidates: []
+      }
+    });
+    const md = renderMarkdown(buildRunResult([ambiguous], []));
+    expect(md).toContain("equally confident candidates (0.85 vs 0.85) with no decisive tie-breaker");
+  });
+
+  it("json preserves additive rank_reason and ambiguity_reason fields", () => {
+    const ambiguous = stubCase({
+      name: "json-rationale",
+      status: "AMBIGUOUS_RECOVERY",
+      decision: {
+        kind: "ambiguous",
+        ambiguity_reason: "equally confident candidates (0.85 vs 0.85) with no decisive tie-breaker",
+        candidates: [
+          {
+            command: "acme",
+            args: ["a"],
+            source: "stderr",
+            line: 7,
+            pattern: "hint-colon",
+            confidence: 0.85,
+            rank: 1,
+            selected: false,
+            reason: "confidence 0.85; stderr preferred. not executed",
+            rank_reason: "hint-colon, stderr line 7; confidence 0.85; stderr preferred"
+          }
+        ]
+      }
+    });
+    const parsed = JSON.parse(renderJson(buildRunResult([ambiguous], []))) as {
+      cases: Array<{ decision?: { ambiguity_reason?: string; candidates: Array<{ rank_reason?: string }> } }>;
+    };
+    expect(parsed.cases[0]?.decision?.ambiguity_reason).toBe(
+      "equally confident candidates (0.85 vs 0.85) with no decisive tie-breaker"
+    );
+    expect(parsed.cases[0]?.decision?.candidates[0]?.rank_reason).toBe(
+      "hint-colon, stderr line 7; confidence 0.85; stderr preferred"
+    );
+  });
+
   it("junit failures include completion mode, recovery chain, and decision evidence", () => {
     const failedSequence = stubCase({
       name: "sequence-case",
@@ -133,6 +186,35 @@ describe("reporters", () => {
     expect(text).toContain("evidence: commands listed after a bare Run label");
     expect(text).toContain("2. git config user.name A");
     expect(text).toContain("ranking: confidence 0.80");
+  });
+
+  it("junit includes ordered recovery steps, goal/custom completion mode, and ambiguity_reason", () => {
+    const goalFailed = stubCase({
+      name: "goal-chain",
+      status: "VERIFY_FAILED",
+      originalCommand: "acme init",
+      completion: { mode: "goal", verified: false },
+      recoverySteps: [
+        { command: "step-one", args: ["--a"], exitCode: 0, stdout: "", stderr: "", durationMs: 1, timedOut: false, cwd: "/tmp/x" },
+        { command: "step-two", args: ["--b"], exitCode: 0, stdout: "", stderr: "", durationMs: 1, timedOut: false, cwd: "/tmp/x" }
+      ],
+      decision: {
+        kind: "ambiguous",
+        ambiguity_reason: "equally confident candidates (0.85 vs 0.85) with no decisive tie-breaker",
+        candidates: []
+      }
+    });
+    const xml = renderJUnit(buildRunResult([goalFailed], []));
+    expect(xml).toContain("Completion: goal (verified: false)");
+    expect(xml).toContain("Recovery chain: acme init -&gt; step-one --a -&gt; step-two --b");
+    expect(xml).toContain("Ambiguity: equally confident candidates (0.85 vs 0.85) with no decisive tie-breaker");
+
+    const customFailed = stubCase({
+      name: "custom-fail",
+      status: "VERIFY_FAILED",
+      completion: { mode: "custom", verified: false }
+    });
+    expect(renderJUnit(buildRunResult([customFailed], []))).toContain("Completion: custom (verified: false)");
   });
 
   it("terminal output groups failures with status", () => {

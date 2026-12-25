@@ -41,6 +41,9 @@ function failureBody(c: CaseResult): string {
   parts.push("Recovery chain: " + recoveryChain(c));
   if (c.decision) {
     parts.push("Recovery decision: " + c.decision.kind + (c.decision.evidence ? " - " + c.decision.evidence : ""));
+    if (c.decision.ambiguity_reason) {
+      parts.push("Ambiguity: " + c.decision.ambiguity_reason);
+    }
     for (const candidate of c.decision.candidates.filter((item) => !item.selected).slice(0, 5)) {
       parts.push(
         "Candidate rejected: " + [candidate.command, ...candidate.args].join(" ") + " (" + candidate.reason + ")"

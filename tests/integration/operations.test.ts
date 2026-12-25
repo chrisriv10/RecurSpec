@@ -5,6 +5,10 @@ import { describe, expect, it } from "vitest";
 import { acmeArgs, baseConfig, repoRoot, runSingleCase } from "../helpers/acme.js";
 import { runCase } from "../../src/runner/runner.js";
 import { runStep } from "../../src/runner/process.js";
+import { buildRunResult } from "../../src/reporting/summary.js";
+import { renderJson } from "../../src/reporting/json-reporter.js";
+import { renderJUnit } from "../../src/reporting/junit.js";
+import { renderMarkdown } from "../../src/reporting/markdown.js";
 
 async function fileExists(p: string): Promise<boolean> {
   try {
@@ -249,5 +253,47 @@ describe("workspace, timeouts, verification, and hooks", () => {
       verify: { rerunOriginal: true, exitCode: 0 as const }
     });
     expect(result.status).toBe("PASS");
+  });
+
+  it("masks secrets across advice, decision, trace, and all reporters", async () => {
+    const envSecret = "TOP_SECRET_ENV_VALUE_991";
+    const mutatedSecret = "TOP_SECRET_MUTATED_VALUE_772";
+    const result = await runSingleCase({
+      name: "secret-redaction-all",
+      env: { API_TOKEN: envSecret },
+      mutate: { envSet: { MUTATED_TOKEN: mutatedSecret } },
+      secrets: ["API_TOKEN", "MUTATED_TOKEN"],
+      workspace: {
+        write: {
+          "leak.mjs": [
+            "const a = process.env.API_TOKEN;",
+            "const b = process.env.MUTATED_TOKEN;",
+            "console.error('Run one of the following commands:');",
+            "console.error('$ acme login --token ' + a);",
+            "console.error('$ acme auth --token ' + b);",
+            "process.exit(2);"
+          ].join("\n")
+        }
+      },
+      run: { command: process.execPath, args: ["leak.mjs"] },
+      failure: { exitCode: 2 },
+      recovery: { source: "output" }
+    });
+    expect(result.status).toBe("AMBIGUOUS_RECOVERY");
+    expect(result.extractedAdvice.length).toBeGreaterThanOrEqual(2);
+    expect(result.decision?.ambiguity_reason).toBeDefined();
+
+    const runResult = buildRunResult([result], []);
+    const json = renderJson(runResult);
+    const junit = renderJUnit(runResult);
+    const markdown = renderMarkdown(runResult);
+
+    for (const rendered of [json, junit, markdown]) {
+      expect(rendered).not.toContain(envSecret);
+      expect(rendered).not.toContain(mutatedSecret);
+    }
+    expect(json).toContain("***");
+    expect(result.extractedAdvice.some((a) => a.args.includes("***") || a.raw.includes("***"))).toBe(true);
+    expect(result.decision?.candidates.some((c) => c.args.includes("***"))).toBe(true);
   });
 });

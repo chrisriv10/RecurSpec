@@ -220,5 +220,46 @@ describe("reporter correctness on hostile input", () => {
     expect(md).not.toContain("'step 6'");
     expect(md).toContain("(+3 more)");
   });
+
+  it("junit and markdown escape hostile characters in commands, reasons, and ambiguity_reason", () => {
+    const hostileDecision = nastyCase({
+      name: "hostile-decision",
+      status: "AMBIGUOUS_RECOVERY",
+      originalCommand: "acme <run>",
+      extractedAdvice: [
+        { command: "cmd", args: ["<arg>&\"x\""], raw: "cmd <arg>&\"x\"", source: "stderr", line: 1, confidence: 0.85, pattern: "hint-colon" }
+      ],
+      recoverySteps: [
+        { command: "fix", args: ["--flag=<v>&\"q\""], exitCode: 0, stdout: "", stderr: "", durationMs: 1, timedOut: false, cwd: "/tmp/x" }
+      ],
+      decision: {
+        kind: "ambiguous",
+        evidence: "alt <one> & \"two\"",
+        ambiguity_reason: "tie | `tick`\n<bad>&\"quoted\"",
+        candidates: [
+          {
+            command: "cmd",
+            args: ["<arg>&\"x\""],
+            source: "stderr",
+            line: 1,
+            pattern: "hint-colon",
+            confidence: 0.85,
+            rank: 1,
+            selected: false,
+            reason: "reason <x>&\"y\"",
+            rank_reason: "hint-colon, stderr line 1; <rank>"
+          }
+        ]
+      }
+    });
+    const xml = renderJUnit(buildRunResult([hostileDecision], []));
+    expect(xml).toContain("Recovery chain: acme &lt;run&gt; -&gt; fix --flag=&lt;v&gt;&amp;&quot;q&quot;");
+    expect(xml).toContain("Recovery decision: ambiguous - alt &lt;one&gt; &amp; &quot;two&quot;");
+    expect(xml).toContain("Ambiguity: tie | `tick`\n&lt;bad&gt;&amp;&quot;quoted&quot;");
+    expect(xml).toContain("Candidate rejected: cmd &lt;arg&gt;&amp;&quot;x&quot; (reason &lt;x&gt;&amp;&quot;y&quot;)");
+
+    const md = renderMarkdown(buildRunResult([hostileDecision], []));
+    expect(md).toContain("tie \\| 'tick'<br/><bad>&\"quoted\"");
+  });
 });
 

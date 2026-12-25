@@ -9,7 +9,7 @@ export type RecoveryPlan =
   | { kind: "candidate"; candidate: ExtractedAdvice; all: ExtractedAdvice[] }
   | { kind: "sequence"; candidates: ExtractedAdvice[]; evidence: string; all: ExtractedAdvice[] }
   | { kind: "none"; all: ExtractedAdvice[] }
-  | { kind: "ambiguous"; candidates: ExtractedAdvice[]; evidence?: string };
+  | { kind: "ambiguous"; candidates: ExtractedAdvice[]; evidence?: string; ambiguityReason?: string };
 
 export interface PlanOptions {
   originalCommand: string;
@@ -38,7 +38,14 @@ export function deriveRecoveryPlan(
       if (selected.kind === "sequence") {
         return { kind: "sequence", candidates: selected.candidates, evidence: selected.evidence, all: ranked };
       }
-      if (selected.kind === "ambiguous") return { kind: "ambiguous", candidates: selected.candidates, evidence: selected.evidence };
+      if (selected.kind === "ambiguous") {
+        return {
+          kind: "ambiguous",
+          candidates: selected.candidates,
+          evidence: selected.evidence,
+          ambiguityReason: selected.ambiguityReason
+        };
+      }
       return { kind: "none", all: [] };
     }
     return { kind: "none", all: [] };
@@ -56,7 +63,14 @@ export function deriveRecoveryPlan(
   if (selected.kind === "sequence") {
     return { kind: "sequence", candidates: selected.candidates, evidence: selected.evidence, all: ranked };
   }
-  if (selected.kind === "ambiguous") return { kind: "ambiguous", candidates: selected.candidates, evidence: selected.evidence };
+  if (selected.kind === "ambiguous") {
+    return {
+      kind: "ambiguous",
+      candidates: selected.candidates,
+      evidence: selected.evidence,
+      ambiguityReason: selected.ambiguityReason
+    };
+  }
   return { kind: "none", all: ranked };
 }
 
