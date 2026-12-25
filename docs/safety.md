@@ -32,6 +32,10 @@ the host).
 
 ## Environment hygiene
 
-Child processes inherit only `PATH` (plus Windows system variables), configured
-defaults, explicit `inheritEnv` entries, and case `env`. Secrets listed in `secrets`
-are masked as `***` in stored output.
+Child processes inherit only `PATH` (plus Windows system variables) on the `local`
+backend, configured defaults, explicit `inheritEnv` entries, and case `env` (container
+backends exclude host OS passthrough vars; see [backends.md](backends.md)). Secrets
+listed in `secrets` (including values introduced via `mutate.envSet`) are masked as
+`***` across stored output, `extractedAdvice`, `decision`, `verification`,
+`safetyEvaluations`, `trace`, `warnings`, `failureDetail`, `blockedReason`, and
+`error` before any reporter renders them.

@@ -1,9 +1,31 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
 ### Added
 
+- Pluggable `ExecutionBackend` interface (`src/runner/backend.ts`) with
+  `LocalBackend` (`src/runner/local-backend.ts`) and opt-in `ContainerBackend`
+  (`src/runner/container-backend.ts`) supporting `docker` and `podman` (#9).
+  Includes top-level `backend` config (`runtime`, `image`, `limits: { cpus, memory, pids }`),
+  CLI flags (`--backend`, `--image`, `--cpus`, `--memory`, `--pids`), GitHub
+  Action inputs, `RunOptions.backend`, additive `CasePlan.backend`, strict
+  `--network=none` enforcement for `safety.network: deny`, `--mount` workspace
+  isolation, `-e KEY` secret hygiene, orphan container cleanup, fail-loud
+  exit-code-2 missing-runtime policy, and `docs/backends.md` with threat model.
+- Output assertions (`stdout` and `stderr` with strict `contains`, `notContains`,
+  and `matches`) on `verify.commands` steps alongside required exit code `0`
+  (#13), exported as `VerifyCommandSpec`. Simplified the `git-unmerged-branch`
+  real-world fixture to drop its `check-gone.mjs` wrapper.
+- Deterministic `rank_reason` on `CaseResult.decision.candidates[]` and
+  `ambiguity_reason` on `CaseResult.decision` (omitted on unambiguous cases)
+  (#3), plus `Ambiguity:` context in JUnit failures (#12) and `ambiguity_reason`
+  fallback in Markdown reporting and Action Job Summaries.
+- Offline end-to-end regression tests for `recurspec discover` and
+  `recurspec discover --write` including YAML/schema/CLI validation (#14).
+- Documentation for `custom` verification mode with `verify.commands` output
+  assertions (#8) and the `--dry-run` planning workflow with CLI-generated
+  human output and JSON plan field reference (#15).
 - Ordered multi-command recovery for diagnostics that prescribe a required
   sequence: a bare `Run`/`Try`/`Execute` label with complementary setting
   commands sharing one executable, an inline `then` connector, or a structured
@@ -39,6 +61,17 @@
   the opening fence), and CRLF output is normalized before extraction.
   Multiple commands on one line are ordered by their textual column, so
   `Try A then run B` no longer executes in reverse.
+- Secret redaction (`maskSecrets`) now reads `effectiveEnv` including
+  `mutate.envSet` values and masks `extractedAdvice`, `decision`
+  (`evidence`, `ambiguity_reason`, and candidate `command`/`args`/`reason`/
+  `rank_reason`), `verification`, `safetyEvaluations`, `trace`, `warnings`,
+  `failureDetail`, `blockedReason`, and `error` before rendering in JSON,
+  JUnit, Markdown, or terminal reporters.
+- Updated production dependencies to resolve all `pnpm audit --prod`
+  advisories: `cross-spawn` `7.1.2` (critical/high Windows spawning fixes via
+  `execa`), `undici` `6.29.2` (high/moderate fixes via `@actions/core`), and
+  `zod` `^4.6.6` (resolved `4.6.7`, high memory-exhaustion fix; internal-only
+  schema update with no public API changes).
 - Inline `or`/`either` connectors now override a surrounding bare `Run` label,
   and fenced label blocks are grouped without counting fence delimiters.
 - Complementary sequence detection is limited to setting-like commands and

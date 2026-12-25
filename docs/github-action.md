@@ -20,7 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: chrisriv10/RecurSpec@v0.2.0
+      - uses: chrisriv10/RecurSpec@v0.3.0
         with:
           config: recurspec.yml
 ```
@@ -42,6 +42,11 @@ see Version pinning.
 | `seed`     | `""`            | Record a seed in the run summary. Must be a number.                 |
 | `junit`    | `""`            | Write a JUnit XML report to this path. Not supported with `dry-run`. |
 | `markdown` | `""`            | Write a Markdown report to this path. Not supported with `dry-run`. |
+| `backend`  | `""`            | Execution backend runtime (`local`, `docker`, or `podman`). Overrides config when set. |
+| `image`    | `""`            | Container image for `docker`/`podman`. Overrides config when set. |
+| `cpus`     | `""`            | Container CPU limit (e.g. `1` or `0.5`). Overrides config when set. |
+| `memory`   | `""`            | Container memory limit (e.g. `256m` or `1g`). Overrides config when set. |
+| `pids`     | `""`            | Container PID limit (positive integer). Overrides config when set. |
 
 `format` controls only the console log rendering. The summary, outputs, and
 report files are always derived from the same in-memory result, so one
@@ -92,7 +97,7 @@ reporter's cell escaping, so hostile text cannot break the table.
 The Action writes report files but never uploads them. Upload explicitly:
 
 ```yaml
-- uses: chrisriv10/RecurSpec@v0.2.0
+- uses: chrisriv10/RecurSpec@v0.3.0
   id: recurspec
   with:
     config: recurspec.yml
@@ -112,7 +117,7 @@ The Action writes report files but never uploads them. Upload explicitly:
 Inspect recovery plans without executing anything:
 
 ```yaml
-- uses: chrisriv10/RecurSpec@v0.2.0
+- uses: chrisriv10/RecurSpec@v0.3.0
   with:
     config: recurspec.yml
     dry-run: "true"
@@ -125,7 +130,7 @@ to describe; the step fails clearly if they are combined.
 ## Filtering
 
 ```yaml
-- uses: chrisriv10/RecurSpec@v0.2.0
+- uses: chrisriv10/RecurSpec@v0.3.0
   with:
     config: recurspec.yml
     case: "deploy-before-init, expired-session"
@@ -141,7 +146,7 @@ the Action is `v0.2.0`; do not use `v0.1.0` for Action steps. Prefer exact
 release tags (or stronger, a full commit SHA) over `@main`:
 
 ```yaml
-- uses: chrisriv10/RecurSpec@v0.2.0
+- uses: chrisriv10/RecurSpec@v0.3.0
 # or, strongest:
 - uses: chrisriv10/RecurSpec@<full-commit-sha>
 ```
@@ -152,9 +157,12 @@ release; until then, pin exact release tags or SHAs.
 ## Security considerations
 
 RecurSpec executes recovery commands suggested by failing tools, inside
-temporary workspaces, under its normal safety model (no shell by default,
-deny/allow lists, blocked-pattern refusal). The Action does not weaken that
-model, and an Action wrapper cannot make an unsafe config safe.
+temporary workspaces, under its normal safety model (no shell by default, deny/allow lists, blocked-pattern
+refusal). For container isolation (`backend: docker | podman`), `--network=none`
+is enforced when `safety.network: deny` is set; note that suite-level
+`beforeAll`/`afterAll` hooks run on the host (see [backends.md](backends.md)).
+The Action does not weaken that model, and an Action wrapper cannot make an
+unsafe config safe.
 
 Be careful running recovery contracts from untrusted pull-request changes:
 a malicious PR could edit `recurspec.yml` or fixture scripts to propose

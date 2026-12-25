@@ -16,10 +16,6 @@
   <a href="https://github.com/chrisriv10/RecurSpec"><img src="https://img.shields.io/github/stars/chrisriv10/RecurSpec?style=flat-square&logo=github" alt="GitHub stars" /></a>
 </p>
 
-# RecurSpec
-
-**Test whether your error messages actually get users unstuck.**
-
 RecurSpec tests recovery paths in command-line tools.
 
 When a CLI says:
@@ -35,20 +31,25 @@ RecurSpec checks that `acme init` actually fixes the problem.
 
 ## Install
 
-Requires Node.js 22+ and pnpm.
+Requires Node.js 22+.
 
 ```bash
+npm install -D recurspec
+# or
 pnpm add -D recurspec
 ```
 
 ## Quick start
 
 ```bash
-recurspec init
+npx recurspec init
 # edit recurspec.yml to describe your CLI failure + recovery
-recurspec validate
-recurspec test
+npx recurspec validate
+npx recurspec test --dry-run
+npx recurspec test
 ```
+
+(With pnpm, use `pnpm exec recurspec ...`.)
 
 `init` writes a starter `recurspec.yml` with a runnable Node.js example. Replace
 the `node` commands with your own CLI to test a real recovery contract:
@@ -109,7 +110,7 @@ The compatibility suite includes recovery cases from Git, Cargo, and npm.
 | Cargo | Parent-directory `new proj` | Expected negative: advice omits the target path |
 | npm | Missing script | Correctly ignored: informational only |
 
-Cargo helped uncover a flaw in RecurSpec original model. `cargo init` can complete
+Cargo helped uncover a flaw in RecurSpec's original model. `cargo init` can complete
 the user goal even though retrying `cargo new` will still fail. That led to
 goal-based verification. A later fixture showed the same advice could pass while
 initializing the wrong directory; the fixture now runs the advice inside the
@@ -152,7 +153,10 @@ cargo new .
 → project initialized
 ```
 
-RecurSpec supports both.
+RecurSpec supports both (`retry` and `goal`), plus `custom` verification where
+`verify.commands` accepts strict `stdout` and `stderr` output assertions
+(`contains`, `notContains`, `matches`) alongside exit code `0`. See
+[`docs/configuration.md`](docs/configuration.md).
 
 ## Safety
 
@@ -160,16 +164,19 @@ Recovery commands are parsed and checked before execution. Shell chaining,
 redirection, command substitution, and known destructive commands are blocked
 by default. Each case runs in an isolated temporary workspace.
 
-Network isolation is not enforced by the local backend, so
-`safety.network: deny` stays advisory until a container backend exists.
-See Limitations.
+For stricter isolation, opt in to the `docker` or `podman` execution backend
+(`--backend docker --image node:22-alpine`), which enforces `--network=none`
+for `safety.network: deny`, mounts only the case's temp workspace at
+`/workspace`, and supports CPU/memory/PID limits. On the default `local`
+backend, `safety.network: deny` remains advisory with a warning. See
+[`docs/backends.md`](docs/backends.md).
 
 ## GitHub Action
 
 ```yaml
 - uses: actions/checkout@v4
 
-- uses: chrisriv10/RecurSpec@v0.2.0
+- uses: chrisriv10/RecurSpec@v0.3.0
   with:
     config: recurspec.yml
 ```
@@ -192,7 +199,7 @@ Exit codes: `0` all pass, `1` a contract failed, `2` config or usage error.
 JSON, JUnit, and Markdown reporters cover CI and PR comments.
 
 ```bash
-recurspec test [--case NAME] [--tag TAG] [--format human|json|junit|markdown] [--verbose] [--fail-fast] [--seed N] [--dry-run]
+recurspec test [--case NAME] [--tag TAG] [--format human|json|junit|markdown] [--verbose] [--fail-fast] [--seed N] [--dry-run] [--backend local|docker|podman] [--image IMAGE] [--cpus N] [--memory SIZE] [--pids N]
 recurspec validate
 recurspec init [--force]
 recurspec explain <case>
@@ -203,8 +210,12 @@ Programmatic API: `import { runRecurSpec } from "recurspec"`.
 
 ## Limitations
 
-- The local backend isolates the filesystem (temp workspaces) but cannot enforce
-  OS-level network sandboxing.
+- The default `local` backend isolates the filesystem (temp workspaces) but
+  cannot enforce OS-level network sandboxing; `safety.network: deny` is
+  advisory on `local` and enforced (`--network=none`) on the `docker` and
+  `podman` backends (see [`docs/backends.md`](docs/backends.md)).
+- Suite-level `beforeAll` / `afterAll` hooks run on the host even when a
+  container backend is selected.
 - Interactive TTY programs need scripted `stdin`; full PTY support is future work.
 - Recovery quality depends on tools printing greppable advice; ambiguous or missing
   advice is reported, not guessed.

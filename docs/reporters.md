@@ -21,21 +21,26 @@ Stable, versioned (`{"version": 1, "summary": {}, "cases": []}`) machine output.
 Each case keeps its exact status plus `originalCommand`, `initialFailure`,
 `extractedAdvice`, `recoverySteps`, `verification`, `trace`, and `warnings`.
 When recovery advice was evaluated, the case also carries an additive
-`decision` object (`kind`, optional `evidence`, and ranked `candidates` with
-selection reasons). Grouped advice includes
-`group: { id, relation, evidence, index, size }`; `relation` is `sequence` or
-`alternative`.
+`decision` object (`kind`, optional `evidence`, optional `ambiguity_reason` on
+ambiguous selections only, and ranked `candidates` with both `reason` and
+deterministic `rank_reason` entries such as `"hint-colon, stderr line 7; ..."`).
+Grouped advice includes `group: { id, relation, evidence, index, size }`;
+`relation` is `sequence` or `alternative`.
 
 ## JUnit (`--format junit`)
 
 Valid JUnit XML for GitHub Actions, GitLab, Jenkins, and CircleCI.
 Failing recovery contracts become failed test cases with the status,
-completion mode, executed recovery chain, the recovery decision and rejected
-candidates, verification failures, and initial output in the failure body.
+completion mode (`retry`, `goal`, `custom`), executed recovery chain in
+execution order, recovery decision, `Ambiguity:` rationale when present,
+rejected candidates, verification failures, and initial output in the failure
+body. All fields are XML-escaped and secret-masked.
 
 ## Markdown (`--format markdown`)
 
-A result table for PR comments:
+A result table for PR comments (also reused verbatim by the GitHub Action Job
+Summary). Ambiguous rows include candidate commands and
+`ambiguity_reason` (falling back to `evidence` when unset):
 
 ```markdown
 ## RecurSpec

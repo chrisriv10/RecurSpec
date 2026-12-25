@@ -8,7 +8,7 @@ const stepSchema = z.object({
   command: z.string().min(1, "Step command must be a non-empty string."),
   args: z.array(z.string()).optional(),
   cwd: z.string().optional(),
-  env: z.record(z.string()).optional(),
+  env: z.record(z.string(), z.string()).optional(),
   stdin: z.array(z.string()).optional(),
   timeout: durationString.optional()
 });
@@ -49,7 +49,7 @@ const recoverySchema = z.object({
 
 const jsonAssertionSchema = z.object({
   path: z.string().min(1),
-  assertions: z.record(z.unknown())
+  assertions: z.record(z.string(), z.unknown())
 });
 
 const verifySchema = z.object({
@@ -72,7 +72,7 @@ const verifySchema = z.object({
   // are not subject to the rules below.
   if (mode === undefined) return;
   const fail = (path: Array<string>, message: string): void => {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path, message });
+    ctx.addIssue({ code: "custom", path, message });
   };
   const hasPostconditions =
     (verify.commands?.length ?? 0) > 0 ||
@@ -117,7 +117,7 @@ const workspaceSchema = z.object({
   root: z.string().optional(),
   copy: z.array(z.string()).optional(),
   remove: z.array(z.string()).optional(),
-  write: z.record(z.string()).optional(),
+  write: z.record(z.string(), z.string()).optional(),
   mkdir: z.array(z.string()).optional(),
   preserveOnFailure: z.boolean().optional(),
   preserve: z.boolean().optional()
@@ -126,13 +126,13 @@ const workspaceSchema = z.object({
 const mutateSchema = z.object({
   delete: z.array(z.string()).optional(),
   envRemove: z.array(z.string()).optional(),
-  envSet: z.record(z.string()).optional(),
+  envSet: z.record(z.string(), z.string()).optional(),
   emptyFile: z.array(z.string()).optional(),
   invalidJson: z.array(z.string()).optional(),
   invalidYaml: z.array(z.string()).optional(),
   readOnly: z.array(z.string()).optional(),
   createDirs: z.array(z.string()).optional(),
-  write: z.record(z.string()).optional()
+  write: z.record(z.string(), z.string()).optional()
 });
 
 const safetySchema = z.object({
@@ -155,7 +155,7 @@ const caseSchema = z.object({
   mutate: mutateSchema.optional(),
   setup: z.array(stepSchema).optional(),
   teardown: z.array(stepSchema).optional(),
-  env: z.record(z.string()).optional(),
+  env: z.record(z.string(), z.string()).optional(),
   inheritEnv: z.array(z.string()).optional(),
   secrets: z.array(z.string()).optional(),
   timeout: durationString.optional(),
@@ -194,13 +194,13 @@ const backendSchema = z
   .strict();
 
 export const configSchema = z.object({
-  version: z.literal(1, { errorMap: () => ({ message: "Only version: 1 is supported." }) }),
+  version: z.literal(1, { error: "Only version: 1 is supported." }),
   defaults: z
     .object({
       timeout: durationString.optional(),
       cwd: z.string().optional(),
       shell: z.boolean().optional(),
-      env: z.record(z.string()).optional()
+      env: z.record(z.string(), z.string()).optional()
     })
     .optional(),
   backend: backendSchema.optional(),
@@ -239,15 +239,14 @@ export function validateConfigObject(data: unknown): { ok: true; config: ParsedC
   return { ok: false, issues };
 }
 
-function formatPath(path: Array<string | number>): string {
+function formatPath(path: PropertyKey[]): string {
   let out = "";
   for (const part of path) {
     if (typeof part === "number") {
       out += "[" + part + "]";
-    } else if (out === "") {
-      out = part;
     } else {
-      out += "." + part;
+      const key = String(part);
+      out = out === "" ? key : out + "." + key;
     }
   }
   return out;
