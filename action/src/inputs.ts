@@ -4,10 +4,12 @@
 // failing the Action step. Keeping this logic here (instead of inline in
 // main.ts) makes it unit testable without Action runtime state.
 import path from "node:path";
+import type { BackendLimits, BackendRuntime, BackendSpec } from "../../src/types/config.js";
 
 export type OutputFormat = "human" | "json" | "junit" | "markdown";
 
 const VALID_FORMATS: readonly OutputFormat[] = ["human", "json", "junit", "markdown"];
+const VALID_BACKENDS: readonly BackendRuntime[] = ["local", "docker", "podman"];
 
 export interface ActionInputs {
   config: string;
@@ -19,6 +21,7 @@ export interface ActionInputs {
   seed: number | undefined;
   junitPath: string | undefined;
   markdownPath: string | undefined;
+  backend: BackendSpec | undefined;
 }
 
 // Strict boolean parsing: GitHub boolean inputs are conventionally the
@@ -74,6 +77,46 @@ export function toAbsolutePath(cwd: string, filePath: string): string {
   return path.resolve(cwd, filePath);
 }
 
+export function parseBackend(raw: string): BackendRuntime | undefined {
+  const normalized = raw.trim().toLowerCase();
+  if (normalized.length === 0) return undefined;
+  if ((VALID_BACKENDS as readonly string[]).includes(normalized)) return normalized as BackendRuntime;
+  throw new Error(
+    "Invalid value for input " + JSON.stringify("backend") + ": " + JSON.stringify(raw) + ". Expected one of: " + VALID_BACKENDS.join(", ") + "."
+  );
+}
+
+export function parsePids(raw: string): number | undefined {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return undefined;
+  if (!/^\d+$/.test(trimmed) || Number(trimmed) <= 0) {
+    throw new Error(
+      "Invalid value for input " + JSON.stringify("pids") + ": " + JSON.stringify(raw) + ". Expected a positive integer."
+    );
+  }
+  return Number(trimmed);
+}
+
+function parseBackendSpec(getInput: (name: string) => string): BackendSpec | undefined {
+  const runtime = parseBackend(getInput("backend"));
+  const image = optionalPath(getInput("image"));
+  const cpus = optionalPath(getInput("cpus"));
+  const memory = optionalPath(getInput("memory"));
+  const pids = parsePids(getInput("pids"));
+  if (runtime === undefined && image === undefined && cpus === undefined && memory === undefined && pids === undefined) {
+    return undefined;
+  }
+  const limits: BackendLimits = {};
+  if (cpus !== undefined) limits.cpus = cpus;
+  if (memory !== undefined) limits.memory = memory;
+  if (pids !== undefined) limits.pids = pids;
+  const spec: BackendSpec = {};
+  if (runtime !== undefined) spec.runtime = runtime;
+  if (image !== undefined) spec.image = image;
+  if (Object.keys(limits).length > 0) spec.limits = limits;
+  return spec;
+}
+
 // `getInput` is the @actions/core getInput function (or a test double with
 // the same shape). All validation errors throw with the offending input name.
 export function resolveInputs(getInput: (name: string) => string): ActionInputs {
@@ -86,6 +129,7 @@ export function resolveInputs(getInput: (name: string) => string): ActionInputs 
     tags: parseList(getInput("tag")),
     seed: parseSeed(getInput("seed")),
     junitPath: optionalPath(getInput("junit")),
-    markdownPath: optionalPath(getInput("markdown"))
+    markdownPath: optionalPath(getInput("markdown")),
+    backend: parseBackendSpec(getInput)
   };
 }

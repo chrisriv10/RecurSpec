@@ -40,8 +40,10 @@ reporter (human, json, junit, markdown)
 ## Modules
 
 - `config/` — loading and zod validation. Invalid configs fail with paths, never stacks.
-- `runner/` — process spawning (`process.ts`), temp workspaces (`workspace.ts`),
+- `runner/` — execution backends (`backend.ts`, `local-backend.ts`, `container-backend.ts`),
+  process spawning (`process.ts`), temp workspaces (`workspace.ts`),
   executable lookup (`resolve-exe.ts`), and case orchestration (`runner.ts`).
+  See [backends.md](backends.md) for container isolation and the threat model.
 - `recovery/` — tokenizer, extractor, conservative grouping (`grouping.ts`),
   ranking/selection with decision explanations, chain engine, loop detector,
   and the recovery graph/trace.

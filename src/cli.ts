@@ -26,10 +26,15 @@ program
   .option("--seed <seed>", "Record a seed in the run summary")
   .option("--debug", "Print internal diagnostics to stderr")
   .option("--dry-run", "Show the execution plan without running anything")
+  .option("--backend <runtime>", "Execution backend: local, docker, or podman")
+  .option("--image <image>", "Container image for docker/podman backend")
+  .option("--cpus <cpus>", "Container CPU limit (e.g. 1 or 0.5)")
+  .option("--memory <memory>", "Container memory limit (e.g. 256m or 1g)")
+  .option("--pids <limit>", "Container PID limit (positive integer)")
   .action(
     async (
       config: string | undefined,
-      options: { case: string[]; tag: string[]; format: string; verbose?: boolean; failFast?: boolean; seed?: string; debug?: boolean; dryRun?: boolean }
+      options: { case: string[]; tag: string[]; format: string; verbose?: boolean; failFast?: boolean; seed?: string; debug?: boolean; dryRun?: boolean; backend?: string; image?: string; cpus?: string; memory?: string; pids?: string }
     ) => {
       process.exitCode = await testCommand(process.cwd(), {
         config,
@@ -40,7 +45,12 @@ program
         failFast: options.failFast,
         seed: options.seed === undefined ? undefined : Number(options.seed),
         debug: options.debug,
-        dryRun: options.dryRun
+        dryRun: options.dryRun,
+        backend: options.backend,
+        image: options.image,
+        cpus: options.cpus,
+        memory: options.memory,
+        pids: options.pids
       });
     }
   );

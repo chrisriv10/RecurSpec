@@ -110,6 +110,20 @@ export interface RecoveryCase {
   safety?: SafetySpec;
 }
 
+export type BackendRuntime = "local" | "docker" | "podman";
+
+export interface BackendLimits {
+  cpus?: string | number;
+  memory?: string;
+  pids?: number;
+}
+
+export interface BackendSpec {
+  runtime?: BackendRuntime;
+  image?: string;
+  limits?: BackendLimits;
+}
+
 export interface RecurSpecConfig {
   version: 1;
   defaults?: {
@@ -118,6 +132,7 @@ export interface RecurSpecConfig {
     shell?: boolean;
     env?: Record<string, string>;
   };
+  backend?: BackendSpec;
   safety?: SafetySpec;
   beforeAll?: StepSpec[];
   afterAll?: StepSpec[];

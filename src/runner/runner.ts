@@ -12,7 +12,8 @@ import { normalizeOutput } from "../normalization/output.js";
 import { buildCaseEnv } from "./env.js";
 import { applyMutations, applyWorkspaceSpec, createWorkspace } from "./workspace.js";
 import { looksInteractive, runStep } from "./process.js";
-import { resolveExecutable } from "./resolve-exe.js";
+import type { ExecutionBackend } from "./backend.js";
+import { LocalBackend } from "./local-backend.js";
 import { displayCommand, resolveCompletionMode, verifyCompletion, type VerifyOutcome } from "../verify/verifier.js";
 import { maskSecrets } from "../util/secrets.js";
 import { debugLog } from "../util/debug.js";
@@ -31,6 +32,7 @@ export interface SuiteContext {
   configDir: string;
   seed?: number;
   verbose?: boolean;
+  backend?: ExecutionBackend;
 }
 
 function slug(name: string): string {
@@ -52,12 +54,13 @@ export async function runStepsBestEffort(
   steps: StepSpec[] | undefined,
   base: { cwd: string; env: Record<string, string>; defaultTimeoutMs: number; shell: boolean },
   warnings: string[],
-  label: string
+  label: string,
+  execStep: (step: StepSpec) => Promise<ExecutedCommand> = (step) => runStep(step, base)
 ): Promise<ExecutedCommand[]> {
   const executed: ExecutedCommand[] = [];
   for (const step of steps ?? []) {
     try {
-      const result = await runStep(step, base);
+      const result = await execStep(step);
       executed.push(result);
     } catch (err) {
       warnings.push(label + " step " + displayCommand(step.command, step.args ?? []) + " threw: " + String((err as Error).message));
@@ -72,10 +75,11 @@ export async function runCase(
   ctx: SuiteContext
 ): Promise<CaseResult> {
   const started = Date.now();
+  const backend = ctx.backend ?? new LocalBackend();
   const graph = new RecoveryGraph();
   const warnings: string[] = [];
   const safety = effectiveSafety(config, kase);
-  const netWarning = networkWarning(safety.network);
+  const netWarning = networkWarning(safety.network, backend.enforcesNetworkIsolation);
   if (netWarning) warnings.push(netWarning);
   const mode = resolveCompletionMode(kase.verify);
 
@@ -243,7 +247,7 @@ export async function runCase(
     return finish("INTERNAL_ERROR");
   }
 
-  let caseEnv = buildCaseEnv(config, kase);
+  let caseEnv = buildCaseEnv(config, kase, process.env, { includeHostVars: backend.includeHostEnv });
   effectiveEnv = caseEnv;
   try {
     const mutated = await applyMutations(workspace.dir, kase.mutate, caseEnv);
@@ -270,32 +274,41 @@ export async function runCase(
     return finish("INTERNAL_ERROR");
   }
 
-  const base = { cwd: caseCwd, env: caseEnv, defaultTimeoutMs, shell: safety.shell };
-  const runOne = (step: StepSpec): Promise<ExecutedCommand> => runStep(step, base);
+  const base = {
+    cwd: caseCwd,
+    env: caseEnv,
+    defaultTimeoutMs,
+    shell: safety.shell,
+    workspaceDir: workspace.dir,
+    network: safety.network
+  };
+  const runOne = (step: StepSpec): Promise<ExecutedCommand> => backend.runStep(step, base);
+  const runHooks = (steps: StepSpec[] | undefined, label: string): Promise<ExecutedCommand[]> =>
+    runStepsBestEffort(steps, base, warnings, label, runOne);
 
-  await runStepsBestEffort(config.beforeEach, base, warnings, "beforeEach");
-  const setupResults = await runStepsBestEffort(kase.setup, base, warnings, "setup");
+  await runHooks(config.beforeEach, "beforeEach");
+  const setupResults = await runHooks(kase.setup, "setup");
   for (const r of setupResults) {
     if (r.timedOut) {
       errorDetail = "Setup step timed out: " + displayCommand(r.command, r.args);
-      await runStepsBestEffort(kase.teardown, base, warnings, "teardown");
-      await runStepsBestEffort(config.afterEach, base, warnings, "afterEach");
+      await runHooks(kase.teardown, "teardown");
+      await runHooks(config.afterEach, "afterEach");
       return finish("TIMEOUT");
     }
     if (r.exitCode !== 0) {
       errorDetail = "Setup step failed (" + displayCommand(r.command, r.args) + ") with exit code " + String(r.exitCode) + ".\nstdout: " + r.stdout.slice(-500) + "\nstderr: " + r.stderr.slice(-500);
-      await runStepsBestEffort(kase.teardown, base, warnings, "teardown");
-      await runStepsBestEffort(config.afterEach, base, warnings, "afterEach");
+      await runHooks(kase.teardown, "teardown");
+      await runHooks(config.afterEach, "afterEach");
       return finish("INTERNAL_ERROR");
     }
   }
 
-  if (!safety.shell && resolveExecutable(kase.run.command, caseEnv) === null) {
+  if (!safety.shell && backend.checkExecutable && backend.checkExecutable(kase.run.command, caseEnv) === null) {
     errorDetail =
       "Could not execute the original command: " + JSON.stringify(kase.run.command) + " was not found on PATH. " +
       "Install the tool under test or fix the case run.command.";
-    await runStepsBestEffort(kase.teardown, base, warnings, "teardown");
-    await runStepsBestEffort(config.afterEach, base, warnings, "afterEach");
+    await runHooks(kase.teardown, "teardown");
+    await runHooks(config.afterEach, "afterEach");
     return finish("INTERNAL_ERROR");
   }
 
@@ -304,8 +317,8 @@ export async function runCase(
     initial = await runOne(kase.run);
   } catch (err) {
     errorDetail = "Could not execute the original command: " + String((err as Error).message);
-    await runStepsBestEffort(kase.teardown, base, warnings, "teardown");
-    await runStepsBestEffort(config.afterEach, base, warnings, "afterEach");
+    await runHooks(kase.teardown, "teardown");
+    await runHooks(config.afterEach, "afterEach");
     return finish("INTERNAL_ERROR");
   }
   initialFailure = initial;
@@ -314,8 +327,8 @@ export async function runCase(
 
   if (initial.timedOut) {
     failureDetail = "The original command timed out.";
-    await runStepsBestEffort(kase.teardown, base, warnings, "teardown");
-    await runStepsBestEffort(config.afterEach, base, warnings, "afterEach");
+    await runHooks(kase.teardown, "teardown");
+    await runHooks(config.afterEach, "afterEach");
     return finish("TIMEOUT");
   }
 
@@ -329,8 +342,8 @@ export async function runCase(
   if (!failureMatched) {
     failureDetail = problems.join(" ");
     const combined = initial.stdout + "\n" + initial.stderr;
-    await runStepsBestEffort(kase.teardown, base, warnings, "teardown");
-    await runStepsBestEffort(config.afterEach, base, warnings, "afterEach");
+    await runHooks(kase.teardown, "teardown");
+    await runHooks(config.afterEach, "afterEach");
     if (initial.exitCode === 0) {
       if (looksInteractive(combined) && !(kase.run.stdin && kase.run.stdin.length > 0)) {
         return finish("INTERACTIVE_RECOVERY_UNSUPPORTED");
@@ -468,8 +481,8 @@ export async function runCase(
   };
 
   const finishWithTeardown = async (status: CaseStatus): Promise<CaseResult> => {
-    await runStepsBestEffort(kase.teardown, base, warnings, "teardown");
-    await runStepsBestEffort(config.afterEach, base, warnings, "afterEach");
+    await runHooks(kase.teardown, "teardown");
+    await runHooks(config.afterEach, "afterEach");
     return finish(status);
   };
 
@@ -732,8 +745,8 @@ export async function runCase(
     });
   } catch (err) {
     errorDetail = "Verification rerun failed to execute: " + String((err as Error).message);
-    await runStepsBestEffort(kase.teardown, base, warnings, "teardown");
-    await runStepsBestEffort(config.afterEach, base, warnings, "afterEach");
+    await runHooks(kase.teardown, "teardown");
+    await runHooks(config.afterEach, "afterEach");
     return finish("INTERNAL_ERROR");
   }
   verification = verifyOutcome.details;
@@ -746,13 +759,13 @@ export async function runCase(
     graph.addNode("verification", "verify custom");
   }
   if (rerun && rerun.timedOut) {
-    await runStepsBestEffort(kase.teardown, base, warnings, "teardown");
-    await runStepsBestEffort(config.afterEach, base, warnings, "afterEach");
+    await runHooks(kase.teardown, "teardown");
+    await runHooks(config.afterEach, "afterEach");
     return finish("TIMEOUT");
   }
 
-  await runStepsBestEffort(kase.teardown, base, warnings, "teardown");
-  await runStepsBestEffort(config.afterEach, base, warnings, "afterEach");
+  await runHooks(kase.teardown, "teardown");
+  await runHooks(config.afterEach, "afterEach");
 
   if (mode === "retry") {
     const rerunFailed = verification.some((v) => v.kind === "rerun" && !v.ok);

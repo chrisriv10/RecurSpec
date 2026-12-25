@@ -166,6 +166,33 @@ const caseSchema = z.object({
   safety: safetySchema.optional()
 });
 
+const backendLimitsSchema = z
+  .object({
+    cpus: z
+      .union([
+        z.number().finite().positive("backend.limits.cpus must be greater than 0."),
+        z
+          .string()
+          .regex(/^\d+(\.\d+)?$/, "backend.limits.cpus must be a positive number like \"1\" or \"0.5\".")
+          .refine((value) => Number(value) > 0, "backend.limits.cpus must be greater than 0.")
+      ])
+      .optional(),
+    memory: z
+      .string()
+      .regex(/^\d+(\.\d+)?[bkmgBKMG]?$/, "backend.limits.memory must look like 256m, 512m, or 1g.")
+      .optional(),
+    pids: z.number().int().positive("backend.limits.pids must be a positive integer.").optional()
+  })
+  .strict();
+
+const backendSchema = z
+  .object({
+    runtime: z.enum(["local", "docker", "podman"]).optional(),
+    image: z.string().min(1, "backend.image must be a non-empty string.").optional(),
+    limits: backendLimitsSchema.optional()
+  })
+  .strict();
+
 export const configSchema = z.object({
   version: z.literal(1, { errorMap: () => ({ message: "Only version: 1 is supported." }) }),
   defaults: z
@@ -176,6 +203,7 @@ export const configSchema = z.object({
       env: z.record(z.string()).optional()
     })
     .optional(),
+  backend: backendSchema.optional(),
   safety: safetySchema.optional(),
   beforeAll: z.array(stepSchema).optional(),
   afterAll: z.array(stepSchema).optional(),

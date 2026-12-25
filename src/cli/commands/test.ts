@@ -1,9 +1,12 @@
 import { runRecurSpec, selectCases } from "../../index.js";
+import { toConfigError } from "../../config/loader.js";
+import { resolveBackendConfig } from "../../runner/backend.js";
 import { buildPlans, renderPlanJson, renderPlanTerminal } from "../../planning/plan.js";
 import { renderTerminal } from "../../reporting/terminal.js";
 import { renderJson } from "../../reporting/json-reporter.js";
 import { renderJUnit } from "../../reporting/junit.js";
 import { renderMarkdown } from "../../reporting/markdown.js";
+import type { BackendLimits, BackendRuntime, BackendSpec } from "../../types/config.js";
 import { version as packageVersion } from "../version.js";
 
 export interface TestCommandOptions {
@@ -16,6 +19,37 @@ export interface TestCommandOptions {
   seed?: number;
   dryRun?: boolean;
   debug?: boolean;
+  backend?: string;
+  image?: string;
+  cpus?: string;
+  memory?: string;
+  pids?: string;
+}
+
+function buildBackendOverride(options: TestCommandOptions): BackendSpec | undefined {
+  if (
+    options.backend === undefined &&
+    options.image === undefined &&
+    options.cpus === undefined &&
+    options.memory === undefined &&
+    options.pids === undefined
+  ) {
+    return undefined;
+  }
+  const limits: BackendLimits = {};
+  if (options.cpus !== undefined) limits.cpus = options.cpus;
+  if (options.memory !== undefined) limits.memory = options.memory;
+  if (options.pids !== undefined) {
+    if (!/^\d+$/.test(options.pids.trim())) {
+      throw toConfigError("Invalid --pids value " + JSON.stringify(options.pids) + ": expected a positive integer.");
+    }
+    limits.pids = Number(options.pids.trim());
+  }
+  const override: BackendSpec = {};
+  if (options.backend !== undefined) override.runtime = options.backend as BackendRuntime;
+  if (options.image !== undefined) override.image = options.image;
+  if (Object.keys(limits).length > 0) override.limits = limits;
+  return override;
 }
 
 function exitCodeFor(format: string, failed: boolean): number {
@@ -35,6 +69,7 @@ export async function testCommand(cwd: string, options: TestCommandOptions): Pro
 
   let result;
   try {
+    const backendOverride = buildBackendOverride(options);
     result = await runRecurSpec({
       cwd,
       configPath: options.config,
@@ -42,7 +77,8 @@ export async function testCommand(cwd: string, options: TestCommandOptions): Pro
       filterTags: options.tags,
       failFast: options.failFast,
       seed: options.seed,
-      verbose: options.verbose
+      verbose: options.verbose,
+      backend: backendOverride
     });
   } catch (err) {
     const message = String((err as Error).message);
@@ -74,17 +110,20 @@ async function dryRunCommand(cwd: string, options: TestCommandOptions, format: s
     return 2;
   }
   let selection;
+  let plans;
   try {
+    const backendOverride = buildBackendOverride(options);
     selection = await selectCases(cwd, {
       configPath: options.config,
       filterCases: options.cases,
       filterTags: options.tags
     });
+    resolveBackendConfig(selection.config, backendOverride);
+    plans = buildPlans(selection.config, selection.cases, backendOverride);
   } catch (err) {
     process.stderr.write(String((err as Error).message) + "\n");
     return 2;
   }
-  const plans = buildPlans(selection.config, selection.cases);
   if (format === "json") {
     process.stdout.write(renderPlanJson(plans));
   } else {

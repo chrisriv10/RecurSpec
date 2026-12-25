@@ -38,6 +38,26 @@ inputs:
     description: Write a Markdown report to this path. Not supported with dry-run.
     required: false
     default: ""
+  backend:
+    description: Execution backend runtime (local, docker, or podman). Overrides config when set.
+    required: false
+    default: ""
+  image:
+    description: Container image for docker/podman backend. Overrides config when set.
+    required: false
+    default: ""
+  cpus:
+    description: Container CPU limit (e.g. 1 or 0.5). Overrides config when set.
+    required: false
+    default: ""
+  memory:
+    description: Container memory limit (e.g. 256m or 1g). Overrides config when set.
+    required: false
+    default: ""
+  pids:
+    description: Container PID limit (positive integer). Overrides config when set.
+    required: false
+    default: ""
 outputs:
   status:
     description: Overall outcome. One of pass, failed, error, dry-run.

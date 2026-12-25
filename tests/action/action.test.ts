@@ -3,9 +3,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  parseBackend,
   parseBoolean,
   parseFormat,
   parseList,
+  parsePids,
   parseSeed,
   resolveInputs,
   toAbsolutePath
@@ -67,6 +69,31 @@ describe("action input parsing", () => {
     expect(inputs.seed).toBeUndefined();
     expect(inputs.junitPath).toBeUndefined();
     expect(inputs.markdownPath).toBeUndefined();
+    expect(inputs.backend).toBeUndefined();
+  });
+
+  it("parses optional backend override inputs and validates values", () => {
+    const inputs = resolveInputs(
+      inputGetter({
+        backend: " Docker ",
+        image: "node:22-alpine",
+        cpus: "1.5",
+        memory: "512m",
+        pids: "128"
+      })
+    );
+    expect(inputs.backend).toEqual({
+      runtime: "docker",
+      image: "node:22-alpine",
+      limits: { cpus: "1.5", memory: "512m", pids: 128 }
+    });
+    expect(parseBackend("")).toBeUndefined();
+    expect(parseBackend("podman")).toBe("podman");
+    expect(() => parseBackend("lxc")).toThrow(/backend/);
+    expect(parsePids("")).toBeUndefined();
+    expect(parsePids("32")).toBe(32);
+    expect(() => parsePids("0")).toThrow(/pids/);
+    expect(() => parsePids("abc")).toThrow(/pids/);
   });
 
   it("accepts a custom config path", () => {

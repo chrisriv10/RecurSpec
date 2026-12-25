@@ -22,10 +22,13 @@ Violations produce `BLOCKED_RECOVERY` with the reason - never silent execution.
 
 ## Network policy
 
-`safety.network: allow | warn | deny` is exposed in configuration. The local backend
-cannot enforce OS-level network isolation portably, so `deny` currently emits a clear
-warning that enforcement is advisory and will be strict under a future Docker backend.
-RecurSpec never claims isolation it does not have.
+`safety.network: allow | warn | deny` is exposed in configuration. The `local` backend
+cannot enforce OS-level network isolation portably, so `deny` emits an advisory warning.
+When running on the `docker` or `podman` backend (`backend.runtime: docker | podman`),
+`safety.network: deny` is **enforced** with `--network=none` and no advisory warning is
+emitted. See [backends.md](backends.md) for container portability, resource limits,
+SELinux notes, and the full threat model (including that `beforeAll`/`afterAll` run on
+the host).
 
 ## Environment hygiene
 

@@ -1,4 +1,5 @@
 import { resolveConfig } from "../../config/loader.js";
+import { resolveBackendConfig } from "../../runner/backend.js";
 import { effectiveSafety } from "../../safety/policy.js";
 import { resolveCompletionMode } from "../../verify/verifier.js";
 import type { RecoveryCase } from "../../types/config.js";
@@ -71,6 +72,22 @@ export async function explainCommand(cwd: string, caseName: string, explicit?: s
     return 2;
   }
   const safety = effectiveSafety(loaded.config, kase);
+  let backendLine = "local";
+  let networkNote = "";
+  try {
+    const resolvedBackend = resolveBackendConfig(loaded.config);
+    const details: string[] = [];
+    if (resolvedBackend.image) details.push("image: " + resolvedBackend.image);
+    if (resolvedBackend.limits?.cpus !== undefined) details.push("cpus: " + String(resolvedBackend.limits.cpus));
+    if (resolvedBackend.limits?.memory !== undefined) details.push("memory: " + resolvedBackend.limits.memory);
+    if (resolvedBackend.limits?.pids !== undefined) details.push("pids: " + String(resolvedBackend.limits.pids));
+    backendLine = details.length > 0 ? resolvedBackend.runtime + " (" + details.join("; ") + ")" : resolvedBackend.runtime;
+    if (safety.network === "deny") {
+      networkNote = resolvedBackend.runtime !== "local" ? " (enforced via --network=none)" : " (advisory only on local backend)";
+    }
+  } catch (err) {
+    backendLine = "invalid (" + String((err as Error).message) + ")";
+  }
   const mode = resolveCompletionMode(kase.verify);
   const lines: string[] = [];
   lines.push("Case: " + kase.name);
@@ -113,8 +130,9 @@ export async function explainCommand(cwd: string, caseName: string, explicit?: s
   }
   lines.push("");
   lines.push("Safety");
+  lines.push("  backend: " + backendLine);
   lines.push("  shell: " + (safety.shell ? "enabled" : "disabled"));
-  lines.push("  network: " + safety.network);
+  lines.push("  network: " + safety.network + networkNote);
   lines.push("  allowed commands: " + (safety.allowedCommands ? safety.allowedCommands.join(", ") : "any, unless denied"));
   if (safety.deniedCommands) lines.push("  denied commands: " + safety.deniedCommands.join(", "));
   if (safety.caseAllowCommands) lines.push("  this case also allows: " + safety.caseAllowCommands.join(", "));

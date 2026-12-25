@@ -35,4 +35,42 @@ describe("validateConfigObject", () => {
   it("rejects configs without cases", () => {
     expect(validateConfigObject({ version: 1, cases: [] }).ok).toBe(false);
   });
+
+  it("validates backend configuration and allows image override at resolution time", () => {
+    expect(
+      validateConfigObject({
+        version: 1,
+        backend: { runtime: "docker", image: "node:22-alpine", limits: { cpus: "1.5", memory: "512m", pids: 128 } },
+        cases: [{ name: "x", run: { command: "acme" } }]
+      }).ok
+    ).toBe(true);
+    expect(
+      validateConfigObject({
+        version: 1,
+        backend: { runtime: "docker" },
+        cases: [{ name: "x", run: { command: "acme" } }]
+      }).ok
+    ).toBe(true);
+    expect(
+      validateConfigObject({
+        version: 1,
+        backend: { runtime: "lxc" },
+        cases: [{ name: "x", run: { command: "acme" } }]
+      }).ok
+    ).toBe(false);
+    expect(
+      validateConfigObject({
+        version: 1,
+        backend: { runtime: "docker", limits: { memory: "huge" } },
+        cases: [{ name: "x", run: { command: "acme" } }]
+      }).ok
+    ).toBe(false);
+    expect(
+      validateConfigObject({
+        version: 1,
+        backend: { runtime: "docker", extra: true },
+        cases: [{ name: "x", run: { command: "acme" } }]
+      }).ok
+    ).toBe(false);
+  });
 });

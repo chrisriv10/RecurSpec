@@ -7,6 +7,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { runRecurSpec, selectCases, type RunResult } from "../../src/index.js";
 import { buildPlans, renderPlanTerminal } from "../../src/planning/plan.js";
+import { resolveBackendConfig } from "../../src/runner/backend.js";
 import { renderJson } from "../../src/reporting/json-reporter.js";
 import { renderJUnit } from "../../src/reporting/junit.js";
 import { renderMarkdown } from "../../src/reporting/markdown.js";
@@ -67,7 +68,8 @@ async function runDryRun(inputs: ActionInputs, configPath: string): Promise<void
     core.setFailed("The junit and markdown file outputs are not supported with dry-run: no contracts were executed.");
     return;
   }
-  const plans = buildPlans(selection.config, selection.cases);
+  resolveBackendConfig(selection.config, inputs.backend);
+  const plans = buildPlans(selection.config, selection.cases, inputs.backend);
   const rendered = renderPlanTerminal(plans) + "Dry run: nothing was executed.\n";
   core.info(sanitizeForLog(rendered));
   const outcome = dryRunOutcome(plans.length);
@@ -110,7 +112,8 @@ async function run(): Promise<void> {
       filterCases: inputs.cases,
       filterTags: inputs.tags,
       failFast: inputs.failFast,
-      seed: inputs.seed
+      seed: inputs.seed,
+      backend: inputs.backend
     });
   } catch (err) {
     const message = String((err as Error).message);

@@ -27,9 +27,9 @@ export function effectiveSafety(config: RecurSpecConfig, kase: RecoveryCase): Ef
   };
 }
 
-export function networkWarning(network: string): string | null {
-  if (network === "deny") {
-    return "safety.network is deny, but the local backend cannot enforce OS-level network isolation. Commands run in an isolated workspace directory without network sandboxing; a future Docker backend will enforce this. Treat network access as advisory-only.";
+export function networkWarning(network: string, enforcedByBackend = false): string | null {
+  if (network === "deny" && !enforcedByBackend) {
+    return "safety.network is deny, but the local backend cannot enforce OS-level network isolation. Commands run in an isolated workspace directory without network sandboxing; use a container backend (docker or podman) to enforce --network=none. Treat network access as advisory-only.";
   }
   return null;
 }

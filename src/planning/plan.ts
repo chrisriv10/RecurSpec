@@ -1,7 +1,23 @@
+import { resolveBackendConfig } from "../runner/backend.js";
 import { effectiveSafety } from "../safety/policy.js";
 import { resolveCompletionMode } from "../verify/verifier.js";
-import type { RecoveryCase, RecurSpecConfig, StepSpec, StreamAssertion } from "../types/config.js";
+import type {
+  BackendLimits,
+  BackendRuntime,
+  BackendSpec,
+  RecoveryCase,
+  RecurSpecConfig,
+  StepSpec,
+  StreamAssertion
+} from "../types/config.js";
 import type { RecoveryCompletion } from "../types/config.js";
+
+export interface PlannedBackend {
+  runtime: BackendRuntime;
+  image?: string;
+  limits?: BackendLimits;
+  networkEnforcement: "enforced" | "advisory" | "not-denied";
+}
 
 export interface PlannedRecovery {
   kind: "explicit" | "output" | "structured";
@@ -35,6 +51,7 @@ export interface CasePlan {
     allowRedirection: boolean;
   };
   completion: PlannedCompletion;
+  backend: PlannedBackend;
 }
 
 function showStep(step: StepSpec): string {
@@ -58,7 +75,7 @@ function exitText(value: number | "nonzero" | "zero" | undefined, fallback: stri
   return "exit code " + value;
 }
 
-export function buildCasePlan(config: RecurSpecConfig, kase: RecoveryCase): CasePlan {
+export function buildCasePlan(config: RecurSpecConfig, kase: RecoveryCase, backendOverride?: BackendSpec): CasePlan {
   const workspace: string[] = [];
   const ws = kase.workspace;
   if (!ws || (!ws.copy && !ws.remove && !ws.write && !ws.mkdir)) {
@@ -81,6 +98,18 @@ export function buildCasePlan(config: RecurSpecConfig, kase: RecoveryCase): Case
   const kind = recovery.steps && recovery.steps.length > 0 ? "explicit" : recovery.source === "structured" ? "structured" : "output";
 
   const safety = effectiveSafety(config, kase);
+  const resolvedBackend = resolveBackendConfig(config, backendOverride);
+  const backend: PlannedBackend = {
+    runtime: resolvedBackend.runtime,
+    ...(resolvedBackend.image !== undefined ? { image: resolvedBackend.image } : {}),
+    ...(resolvedBackend.limits !== undefined ? { limits: resolvedBackend.limits } : {}),
+    networkEnforcement:
+      safety.network !== "deny"
+        ? "not-denied"
+        : resolvedBackend.runtime !== "local"
+          ? "enforced"
+          : "advisory"
+  };
   const mode = resolveCompletionMode(kase.verify);
   const verify = kase.verify;
   const expectations: string[] = [];
@@ -125,6 +154,7 @@ export function buildCasePlan(config: RecurSpecConfig, kase: RecoveryCase): Case
       allowRedirection: safety.allowRedirection
     },
     completion: { mode, rerun: mode === "retry", expectations },
+    backend,
     workspace,
     setup: [...(config.beforeEach ?? []), ...(kase.setup ?? [])].map(showStep),
     teardown: [...(kase.teardown ?? []), ...(config.afterEach ?? [])].map(showStep)
@@ -136,8 +166,17 @@ export function buildCasePlan(config: RecurSpecConfig, kase: RecoveryCase): Case
   return plan;
 }
 
-export function buildPlans(config: RecurSpecConfig, cases: RecoveryCase[]): CasePlan[] {
-  return cases.map((kase) => buildCasePlan(config, kase));
+export function buildPlans(config: RecurSpecConfig, cases: RecoveryCase[], backendOverride?: BackendSpec): CasePlan[] {
+  return cases.map((kase) => buildCasePlan(config, kase, backendOverride));
+}
+
+function formatBackendSummary(backend: PlannedBackend): string {
+  const details: string[] = [];
+  if (backend.image) details.push("image: " + backend.image);
+  if (backend.limits?.cpus !== undefined) details.push("cpus: " + String(backend.limits.cpus));
+  if (backend.limits?.memory !== undefined) details.push("memory: " + backend.limits.memory);
+  if (backend.limits?.pids !== undefined) details.push("pids: " + String(backend.limits.pids));
+  return details.length > 0 ? backend.runtime + " (" + details.join("; ") + ")" : backend.runtime;
 }
 
 export function renderPlanTerminal(plans: CasePlan[]): string {
@@ -152,6 +191,12 @@ export function renderPlanTerminal(plans: CasePlan[]): string {
       lines.push(step + ". " + text);
     };
     numbered("Create isolated workspace (" + plan.workspace.join(", ") + ")");
+    lines.push("   Backend: " + formatBackendSummary(plan.backend));
+    if (plan.backend.networkEnforcement === "enforced") {
+      lines.push("   Network: deny (enforced via --network=none)");
+    } else if (plan.backend.networkEnforcement === "advisory") {
+      lines.push("   Network: deny (advisory only on local backend)");
+    }
     for (const s of plan.setup) lines.push("   Setup: " + s);
     numbered("Run: " + plan.originalCommand);
     numbered("Expect failure: " + plan.expectedFailure.join("; "));

@@ -1,9 +1,12 @@
 import { execFile } from "node:child_process";
-import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
+import { parse as parseYaml } from "yaml";
+import { validateConfigObject } from "../../src/config/schema.js";
 import { repoRoot } from "../helpers/acme.js";
 
 const execFileAsync = promisify(execFile);
@@ -243,4 +246,145 @@ describe("recurspec --dry-run", () => {
     }
   });
 });
+});
+
+describe("recurspec discover", () => {
+  async function makeDiscoverProject(): Promise<string> {
+    const stub = [
+      "console.error(\"Project not initialized. Run `node fix.mjs` to create it.\");",
+      "process.exit(2);",
+      ""
+    ].join("\n");
+    const config = [
+      "version: 1",
+      "discover:",
+      "  command: " + JSON.stringify(process.execPath),
+      "  args: [stub.mjs]",
+      "cases:",
+      "  - name: placeholder",
+      "    run:",
+      "      command: " + JSON.stringify(process.execPath),
+      "      args: [stub.mjs]",
+      ""
+    ].join("\n");
+    const project = await makeProject(config);
+    await writeFile(path.join(project, "stub.mjs"), stub, "utf8");
+    return project;
+  }
+
+  it("finds candidates offline and prints them cleanly without writing draft YAML", async () => {
+    const project = await makeDiscoverProject();
+    try {
+      const res = await runCli(project, ["discover"]);
+      expect(res.code).toBe(0);
+      expect(res.stdout).toMatch(/\d+ candidate recovery contracts discovered:/);
+      expect(res.stdout).toContain("mutation: empty-workspace");
+      expect(res.stdout).toContain("advice: node fix.mjs");
+      expect(res.stdout).toContain("recurspec discover --write");
+      expect(existsSync(path.join(project, "recurspec.discovered.yml"))).toBe(false);
+    } finally {
+      await rm(project, { recursive: true, force: true });
+    }
+  });
+
+  it("writes valid draft YAML with --write that passes schema and CLI validation", async () => {
+    const project = await makeDiscoverProject();
+    try {
+      const res = await runCli(project, ["discover", "--write"]);
+      expect(res.code).toBe(0);
+      expect(res.stdout).toContain("Wrote draft cases to");
+
+      const outPath = path.join(project, "recurspec.discovered.yml");
+      expect(existsSync(outPath)).toBe(true);
+      const raw = await readFile(outPath, "utf8");
+      const parsed = parseYaml(raw) as unknown;
+      const schemaCheck = validateConfigObject(parsed);
+      expect(schemaCheck.ok).toBe(true);
+      if (schemaCheck.ok) {
+        expect(schemaCheck.config.cases.length).toBeGreaterThanOrEqual(1);
+        expect(schemaCheck.config.cases.some((c) => c.name === "discovered-empty-workspace")).toBe(true);
+      }
+
+      const validateRes = await runCli(project, ["validate", "recurspec.discovered.yml"]);
+      expect(validateRes.code).toBe(0);
+    } finally {
+      await rm(project, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("recurspec backend CLI flags", () => {
+  it("exits 2 when container backend lacks an image on run or dry-run", async () => {
+    const project = await makeProject(PASSING_CONFIG);
+    try {
+      const runRes = await runCli(project, ["test", "--backend", "docker"]);
+      expect(runRes.code).toBe(2);
+      expect(runRes.stderr).toContain("--image");
+      expect(hasStackTrace(runRes.stderr)).toBe(false);
+
+      const dryRes = await runCli(project, ["test", "--dry-run", "--backend", "podman"]);
+      expect(dryRes.code).toBe(2);
+      expect(dryRes.stderr).toContain("--image");
+    } finally {
+      await rm(project, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects invalid --backend and --pids values with exit code 2", async () => {
+    const project = await makeProject(PASSING_CONFIG);
+    try {
+      expect((await runCli(project, ["test", "--backend", "lxc"])).code).toBe(2);
+      expect((await runCli(project, ["test", "--pids", "abc"])).code).toBe(2);
+    } finally {
+      await rm(project, { recursive: true, force: true });
+    }
+  });
+
+  it("applies container backend overrides in --dry-run JSON without spawning a runtime", async () => {
+    const project = await makeProject(PASSING_CONFIG.replace("    run:", "    safety:\n      network: deny\n    run:"));
+    try {
+      const res = await runCli(project, [
+        "test",
+        "--dry-run",
+        "--format",
+        "json",
+        "--backend",
+        "docker",
+        "--image",
+        "node:22-alpine",
+        "--cpus",
+        "1",
+        "--memory",
+        "256m",
+        "--pids",
+        "64"
+      ]);
+      expect(res.code).toBe(0);
+      const parsed = JSON.parse(res.stdout) as {
+        plans: Array<{ backend: { runtime: string; image?: string; limits?: Record<string, unknown>; networkEnforcement: string } }>;
+      };
+      expect(parsed.plans[0]?.backend).toEqual({
+        runtime: "docker",
+        image: "node:22-alpine",
+        limits: { cpus: "1", memory: "256m", pids: 64 },
+        networkEnforcement: "enforced"
+      });
+    } finally {
+      await rm(project, { recursive: true, force: true });
+    }
+  });
+
+  it("shows backend and network enforcement in explain output", async () => {
+    const project = await makeProject(
+      "backend:\n  runtime: docker\n  image: node:22-alpine\nsafety:\n  network: deny\n" + PASSING_CONFIG
+    );
+    try {
+      const res = await runCli(project, ["explain", "cli-pass"]);
+      expect(res.code).toBe(0);
+      expect(res.stdout).toContain("backend: docker (image: node:22-alpine)");
+      expect(res.stdout).toContain("network: deny (enforced via --network=none)");
+    } finally {
+      await rm(project, { recursive: true, force: true });
+    }
+  });
 });

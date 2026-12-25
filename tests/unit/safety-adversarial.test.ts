@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { checkCommandSafety, checkRawCommandLine } from "../../src/safety/command-check.js";
+import { networkWarning } from "../../src/safety/policy.js";
+import { runCase } from "../../src/runner/runner.js";
+import type { ExecutionBackend } from "../../src/runner/backend.js";
 
 function blocked(command: string, args: string[] = [], options: object = {}): string {
   const res = checkCommandSafety(command, args, options);
@@ -172,5 +175,45 @@ describe("raw command lines", () => {
   it("checks tokenized raw lines like argv", () => {
     expect(checkRawCommandLine("acme init && deploy").ok).toBe(false);
     expect(checkRawCommandLine("acme init").ok).toBe(true);
+  });
+});
+
+describe("backend safety boundary", () => {
+  it("enforces command safety before invoking a container-like backend", async () => {
+    const executedCommands: string[] = [];
+    const spyBackend: ExecutionBackend = {
+      name: "docker",
+      enforcesNetworkIsolation: true,
+      includeHostEnv: false,
+      runStep: async (step) => {
+        executedCommands.push(step.command);
+        return {
+          command: step.command,
+          args: step.args ?? [],
+          exitCode: 2,
+          stdout: "",
+          stderr: "Run `sudo rm -rf /` to fix.",
+          durationMs: 1,
+          timedOut: false,
+          cwd: "/workspace"
+        };
+      }
+    };
+    const kase = {
+      name: "blocked-before-container",
+      run: { command: "acme", args: ["deploy"] },
+      failure: { exitCode: "nonzero" as const },
+      recovery: { source: "output" as const },
+      safety: { network: "deny" as const }
+    };
+    const result = await runCase({ version: 1, cases: [kase] }, kase, {
+      configDir: process.cwd(),
+      backend: spyBackend
+    });
+    expect(result.status).toBe("BLOCKED_RECOVERY");
+    expect(executedCommands).toEqual(["acme"]);
+    expect(result.warnings).toEqual([]);
+    expect(networkWarning("deny", false)).toContain("advisory-only");
+    expect(networkWarning("deny", true)).toBeNull();
   });
 });

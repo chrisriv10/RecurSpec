@@ -1,7 +1,8 @@
 import { resolveConfig, toConfigError } from "./config/loader.js";
+import { createBackend, resolveBackendConfig } from "./runner/backend.js";
 import { runCase, runStepsBestEffort } from "./runner/runner.js";
 import { buildRunResult } from "./reporting/summary.js";
-import type { RecurSpecConfig } from "./types/config.js";
+import type { BackendSpec, RecurSpecConfig } from "./types/config.js";
 import type { CaseResult, RunResult } from "./types/result.js";
 
 export type {
@@ -12,8 +13,12 @@ export type {
   StepSpec,
   FailureSpec,
   SafetySpec,
-  RecoveryCompletion
+  RecoveryCompletion,
+  BackendRuntime,
+  BackendLimits,
+  BackendSpec
 } from "./types/config.js";
+export type { ExecutionBackend, ResolvedBackendConfig } from "./runner/backend.js";
 export { resolveCompletionMode } from "./verify/verifier.js";
 export type {
   CaseResult,
@@ -38,6 +43,7 @@ export interface RunOptions {
   failFast?: boolean;
   seed?: number;
   verbose?: boolean;
+  backend?: BackendSpec;
 }
 
 export interface FilteredSelection {
@@ -73,19 +79,33 @@ export async function selectCases(cwd: string, options: RunOptions = {}): Promis
 export async function runRecurSpec(options: RunOptions = {}): Promise<RunResult> {
   const cwd = options.cwd ?? process.cwd();
   const { config, configDir, cases } = await selectCases(cwd, options);
+  const resolvedBackend = resolveBackendConfig(config, options.backend);
+  const backend = createBackend(resolvedBackend);
+  await backend.preflight?.();
+
   const results: CaseResult[] = [];
   const warnings: string[] = [];
   const base = { cwd: configDir, env: { ...process.env } as Record<string, string>, defaultTimeoutMs: 30000, shell: false };
 
-  await runStepsBestEffort(config.beforeAll, base, warnings, "beforeAll");
+  try {
+    // Suite-level hooks operate on configDir on the host (no isolated case workspace).
+    await runStepsBestEffort(config.beforeAll, base, warnings, "beforeAll");
 
-  for (const kase of cases) {
-    const result = await runCase(config, kase, { configDir, seed: options.seed, verbose: options.verbose });
-    results.push(result);
-    if (options.failFast && result.status !== "PASS") break;
+    for (const kase of cases) {
+      const result = await runCase(config, kase, {
+        configDir,
+        seed: options.seed,
+        verbose: options.verbose,
+        backend
+      });
+      results.push(result);
+      if (options.failFast && result.status !== "PASS") break;
+    }
+
+    await runStepsBestEffort(config.afterAll, base, warnings, "afterAll");
+  } finally {
+    await backend.dispose?.();
   }
-
-  await runStepsBestEffort(config.afterAll, base, warnings, "afterAll");
 
   return buildRunResult(results, warnings, options.seed);
 }
