@@ -1,5 +1,6 @@
 {
   "tool": "go",
+  "optional": true,
   "requiredBinaries": ["go"],
   "config": "recurspec.yml",
   "expected": {

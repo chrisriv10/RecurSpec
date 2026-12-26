@@ -11,7 +11,8 @@ cases:
     description: Extracts pnpm install from box-drawing diagnostic chrome and creates pnpm-lock.yaml offline
     workspace:
       write:
-        "package.json": "{\"name\": \"demo\", \"version\": \"1.0.0\"}"
+        "package.json": "{\"name\": \"demo\", \"version\": \"1.0.0\", \"dependencies\": {\"local-dep\": \"file:./dep\"}}"
+        "dep/package.json": "{\"name\": \"local-dep\", \"version\": \"1.0.0\"}"
     run:
       command: pnpm
       args: [install, --offline, --frozen-lockfile]
@@ -19,6 +20,11 @@ cases:
       exitCode: nonzero
     recovery:
       source: output
+      # pnpm 9 prints `use "pnpm install --no-frozen-lockfile"` while pnpm 12
+      # prints ``Run `pnpm install` ``; custom extraction handles both cleanly.
+      extract:
+        pattern: "(?<cmd>pnpm install(?: --no-frozen-lockfile)?)"
+        group: cmd
     verify:
       mode: goal
       files:

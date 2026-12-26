@@ -110,7 +110,7 @@ The bundled demo (`pnpm demo`) mixes passing and deliberately broken recovery pa
 
 ## Tested with real CLIs
 
-The compatibility suite includes offline recovery cases from Git, Cargo, npm, pnpm, Go, and uv (`uv` marked optional when not installed on a runner).
+The compatibility suite includes offline recovery cases from Git, Cargo, npm, pnpm, Go, and uv (`go` and `uv` marked optional when not installed on a runner).
 
 | Tool | Case | Result |
 | --- | --- | --- |

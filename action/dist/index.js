@@ -55254,8 +55254,12 @@ async function loadModuleConfig(filePath) {
   }
   let mod;
   try {
-    const url2 = (0, import_node_url.pathToFileURL)(resolved).href;
-    mod = await import(url2);
+    const canonical = await (0, import_promises.realpath)(resolved);
+    const url2 = (0, import_node_url.pathToFileURL)(canonical).href;
+    mod = await import(
+      /* @vite-ignore */
+      url2
+    );
   } catch (err) {
     throw formatModuleLoadError(filePath, err);
   }

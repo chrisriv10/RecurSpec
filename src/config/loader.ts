@@ -1,4 +1,4 @@
-import { access, readFile } from "node:fs/promises";
+import { access, readFile, realpath } from "node:fs/promises";
 import { constants, existsSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -164,8 +164,9 @@ async function loadModuleConfig(filePath: string): Promise<LoadedConfig> {
 
   let mod: unknown;
   try {
-    const url = pathToFileURL(resolved).href;
-    mod = await import(url);
+    const canonical = await realpath(resolved);
+    const url = pathToFileURL(canonical).href;
+    mod = await import(/* @vite-ignore */ url);
   } catch (err) {
     throw formatModuleLoadError(filePath, err);
   }
