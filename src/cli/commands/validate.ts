@@ -1,4 +1,4 @@
-import { findConfigFile, loadConfigFile } from "../../config/loader.js";
+import { CONFIG_FILENAMES, findConfigFile, loadConfigFile } from "../../config/loader.js";
 
 export async function validateCommand(cwd: string, explicit?: string): Promise<number> {
   const found = await findConfigFile(cwd, explicit);
@@ -8,7 +8,9 @@ export async function validateCommand(cwd: string, explicit?: string): Promise<n
   }
   if (!found) {
     process.stderr.write(
-      "RecurSpec could not find a configuration file.\n\nLooked for:\n  recurspec.yml\n  recurspec.yaml\n\nCreate one with:\n\n  recurspec init\n"
+      "RecurSpec could not find a configuration file.\n\nLooked for:\n  " +
+        CONFIG_FILENAMES.join("\n  ") +
+        "\n\nCreate one with:\n\n  recurspec init\n"
     );
     return 2;
   }

@@ -91,6 +91,11 @@ try {
     "package/dist/cli.js",
     "package/dist/index.js",
     "package/dist/index.d.ts",
+    "package/dist/integrations/matchers.js",
+    "package/dist/integrations/vitest.js",
+    "package/dist/integrations/vitest.d.ts",
+    "package/dist/integrations/jest.js",
+    "package/dist/integrations/jest.d.ts",
     "package/schema/recurspec.schema.json",
     "package/README.md",
     "package/LICENSE",
@@ -146,18 +151,49 @@ try {
   if (!dtsText.includes("runRecurSpec")) fail("type declarations do not export runRecurSpec");
   await writeFile(
     path.join(projectDir, "api-check.mjs"),
-    "import { runRecurSpec } from \"recurspec\";\n" +
+    "import { createRequire } from \"node:module\";\n" +
+      "import { readFileSync } from \"node:fs\";\n" +
+      "import { defineConfig, runRecurSpec } from \"recurspec\";\n" +
+      "import { registerRecurSpecMatchers, recurSpecMatchers } from \"recurspec/jest\";\n" +
+      "const req = createRequire(import.meta.url);\n" +
+      "const schemaPath = req.resolve(\"recurspec/schema.json\");\n" +
+      "const schema = JSON.parse(readFileSync(schemaPath, \"utf8\"));\n" +
+      "if (schema.$schema !== \"http://json-schema.org/draft-07/schema#\") { console.error(\"bad schema\"); process.exit(1); }\n" +
+      "const vitestUrl = import.meta.resolve(\"recurspec/vitest\");\n" +
+      "if (!vitestUrl.endsWith(\"/dist/integrations/vitest.js\")) { console.error(\"bad vitest export: \" + vitestUrl); process.exit(1); }\n" +
+      "const cfg = defineConfig({ version: 1, cases: [{ name: \"x\", run: { command: \"node\" } }] });\n" +
+      "if (cfg.version !== 1) { console.error(\"defineConfig failed\"); process.exit(1); }\n" +
+      "let registered = null;\n" +
+      "registerRecurSpecMatchers({ extend(m) { registered = m; } });\n" +
+      "if (registered !== recurSpecMatchers || typeof registered.toRecover !== \"function\") { console.error(\"jest adapter failed\"); process.exit(1); }\n" +
       "const result = await runRecurSpec({ cwd: process.cwd() });\n" +
       "if (result.summary.failed > 0) { console.error(\"api run failed\"); process.exit(1); }\n" +
-      "console.log(\"api-ok passed=\" + result.summary.passed);\n",
+      "console.log(\"api-ok passed=\" + result.summary.passed + \" exports=schema,vitest,jest\");\n",
+    "utf8"
+  );
+  await writeFile(
+    path.join(projectDir, "vitest-ambient.d.ts"),
+    "declare module \"vitest\" {\n" +
+      "  export interface Assertion<T = any> {}\n" +
+      "  export interface AsymmetricMatchersContaining {}\n" +
+      "  export const expect: { extend(matchers: Record<string, unknown>): void };\n" +
+      "}\n",
     "utf8"
   );
   await writeFile(
     path.join(projectDir, "api-check-types.ts"),
-    "import { runRecurSpec, selectCases, resolveCompletionMode } from \"recurspec\";\n" +
-      "import type { RunResult, CaseResult, RecurSpecConfig, VerifySpec, SafetyEvaluation } from \"recurspec\";\n" +
+    "import { defineConfig, runRecurSpec, selectCases, resolveCompletionMode } from \"recurspec\";\n" +
+      "import type { RunResult, CaseResult, RecurSpecConfig, VerifySpec, SafetyEvaluation, ExtractSpec, StructuredErrorSpec, AgentHygieneSpec } from \"recurspec\";\n" +
+      "import { registerRecurSpecMatchers as registerJest } from \"recurspec/jest\";\n" +
+      "import { registerRecurSpecMatchers as registerVitest } from \"recurspec/vitest\";\n" +
+      "const cfg: RecurSpecConfig = defineConfig({ version: 1, cases: [{ name: \"x\", run: { command: \"node\" } }] });\n" +
+      "const ex: ExtractSpec = { mode: \"command\" };\n" +
+      "const st: StructuredErrorSpec = { stdoutClean: true };\n" +
+      "const hy: AgentHygieneSpec = { noColorClean: true };\n" +
       "const mode = resolveCompletionMode({ mode: \"goal\", files: { exists: [\"a\"] } });\n" +
       "export async function check(cwd: string): Promise<RunResult> {\n" +
+      "  registerJest({ extend() {} });\n" +
+      "  registerVitest({ extend() {} });\n" +
       "  const sel = await selectCases(cwd, {});\n" +
       "  void sel;\n" +
       "  const r: RunResult = await runRecurSpec({ cwd });\n" +
@@ -165,10 +201,10 @@ try {
       "  void c;\n" +
       "  return r;\n" +
       "}\n" +
-      "void mode;\n",
+      "void cfg; void ex; void st; void hy; void mode;\n",
     "utf8"
   );
-  r = await run(process.execPath, [tscBin, "--noEmit", "--strict", "--skipLibCheck", "--module", "nodenext", "--target", "es2022", "--moduleResolution", "nodenext", "api-check-types.ts"], { cwd: projectDir });
+  r = await run(process.execPath, [tscBin, "--noEmit", "--strict", "--skipLibCheck", "--module", "nodenext", "--target", "es2022", "--moduleResolution", "nodenext", "vitest-ambient.d.ts", "api-check-types.ts"], { cwd: projectDir });
   if (r.code !== 0) fail("public type declarations do not typecheck", r.stdout + r.stderr);
   console.log("api types ok");
   r = await run(process.execPath, ["api-check.mjs"], { cwd: projectDir });

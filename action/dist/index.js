@@ -5783,7 +5783,7 @@ var require_client_h1 = __commonJS({
       kResume,
       kHTTPContext
     } = require_symbols();
-    var constants8 = require_constants2();
+    var constants9 = require_constants2();
     var EMPTY_BUF = Buffer.alloc(0);
     var FastBuffer = Buffer[Symbol.species];
     var addListener = util.addListener;
@@ -5858,7 +5858,7 @@ var require_client_h1 = __commonJS({
       constructor(client, socket, { exports: exports3 }) {
         assert2(Number.isFinite(client[kMaxHeadersSize]) && client[kMaxHeadersSize] > 0);
         this.llhttp = exports3;
-        this.ptr = this.llhttp.llhttp_alloc(constants8.TYPE.RESPONSE);
+        this.ptr = this.llhttp.llhttp_alloc(constants9.TYPE.RESPONSE);
         this.client = client;
         this.socket = socket;
         this.timeout = null;
@@ -5953,11 +5953,11 @@ var require_client_h1 = __commonJS({
             currentBufferRef = null;
           }
           const offset = llhttp.llhttp_get_error_pos(this.ptr) - currentBufferPtr;
-          if (ret !== constants8.ERROR.OK) {
+          if (ret !== constants9.ERROR.OK) {
             const body = data.subarray(offset);
-            if (ret === constants8.ERROR.PAUSED_UPGRADE) {
+            if (ret === constants9.ERROR.PAUSED_UPGRADE) {
               this.onUpgrade(body);
-            } else if (ret === constants8.ERROR.PAUSED) {
+            } else if (ret === constants9.ERROR.PAUSED) {
               this.paused = true;
               socket.unshift(body);
             } else {
@@ -5992,10 +5992,10 @@ var require_client_h1 = __commonJS({
         } finally {
           currentParser = null;
         }
-        if (ret === constants8.ERROR.OK) {
+        if (ret === constants9.ERROR.OK) {
           return null;
         }
-        if (ret === constants8.ERROR.PAUSED || ret === constants8.ERROR.PAUSED_UPGRADE) {
+        if (ret === constants9.ERROR.PAUSED || ret === constants9.ERROR.PAUSED_UPGRADE) {
           this.paused = true;
           return null;
         }
@@ -6012,7 +6012,7 @@ var require_client_h1 = __commonJS({
           const len = new Uint8Array(llhttp.memory.buffer, ptr).indexOf(0);
           message = "Response does not match the HTTP/1.1 protocol (" + Buffer.from(llhttp.memory.buffer, ptr, len).toString() + ")";
         }
-        return new HTTPParserError(message, constants8.ERROR[ret], data);
+        return new HTTPParserError(message, constants9.ERROR[ret], data);
       }
       destroy() {
         assert2(this.ptr != null);
@@ -6192,7 +6192,7 @@ var require_client_h1 = __commonJS({
           socket[kBlocking] = false;
           client[kResume]();
         }
-        return pause ? constants8.ERROR.PAUSED : 0;
+        return pause ? constants9.ERROR.PAUSED : 0;
       }
       onBody(buf) {
         const { client, socket, statusCode, maxResponseSize } = this;
@@ -6214,7 +6214,7 @@ var require_client_h1 = __commonJS({
         }
         this.bytesRead += buf.length;
         if (request.onData(buf) === false) {
-          return constants8.ERROR.PAUSED;
+          return constants9.ERROR.PAUSED;
         }
       }
       onMessageComplete() {
@@ -6250,13 +6250,13 @@ var require_client_h1 = __commonJS({
         if (socket[kWriting]) {
           assert2(client[kRunning] === 0);
           util.destroy(socket, new InformationalError("reset"));
-          return constants8.ERROR.PAUSED;
+          return constants9.ERROR.PAUSED;
         } else if (!shouldKeepAlive) {
           util.destroy(socket, new InformationalError("reset"));
-          return constants8.ERROR.PAUSED;
+          return constants9.ERROR.PAUSED;
         } else if (socket[kReset] && client[kRunning] === 0) {
           util.destroy(socket, new InformationalError("reset"));
-          return constants8.ERROR.PAUSED;
+          return constants9.ERROR.PAUSED;
         } else if (client[kPipelining] == null || client[kPipelining] === 1) {
           setImmediate(() => client[kResume]());
         } else {
@@ -29048,7 +29048,7 @@ var require_scan = __commonJS({
 var require_parse4 = __commonJS({
   "node_modules/.pnpm/picomatch@2.3.2/node_modules/picomatch/lib/parse.js"(exports2, module2) {
     "use strict";
-    var constants8 = require_constants7();
+    var constants9 = require_constants7();
     var utils = require_utils3();
     var {
       MAX_LENGTH,
@@ -29056,7 +29056,7 @@ var require_parse4 = __commonJS({
       REGEX_NON_SPECIAL_CHARS,
       REGEX_SPECIAL_CHARS_BACKREF,
       REPLACEMENTS: REPLACEMENTS2
-    } = constants8;
+    } = constants9;
     var expandRange = (args, options) => {
       if (typeof options.expandRange === "function") {
         return options.expandRange(...args, options);
@@ -29262,7 +29262,7 @@ var require_parse4 = __commonJS({
       if (options.maxExtglobRecursion === false) {
         return { risky: false };
       }
-      const max = typeof options.maxExtglobRecursion === "number" ? options.maxExtglobRecursion : constants8.DEFAULT_MAX_EXTGLOB_RECURSION;
+      const max = typeof options.maxExtglobRecursion === "number" ? options.maxExtglobRecursion : constants9.DEFAULT_MAX_EXTGLOB_RECURSION;
       const branches = splitTopLevel(body).map((branch) => branch.trim());
       if (branches.length > 1) {
         if (branches.some((branch) => branch === "") || branches.some((branch) => /^[*?]+$/.test(branch)) || hasRepeatedCharPrefixOverlap(branches)) {
@@ -29295,8 +29295,8 @@ var require_parse4 = __commonJS({
       const tokens = [bos];
       const capture = opts.capture ? "" : "?:";
       const win32 = utils.isWindows(options);
-      const PLATFORM_CHARS = constants8.globChars(win32);
-      const EXTGLOB_CHARS = constants8.extglobChars(PLATFORM_CHARS);
+      const PLATFORM_CHARS = constants9.globChars(win32);
+      const EXTGLOB_CHARS = constants9.extglobChars(PLATFORM_CHARS);
       const {
         DOT_LITERAL,
         PLUS_LITERAL,
@@ -29995,7 +29995,7 @@ var require_parse4 = __commonJS({
         NO_DOTS_SLASH,
         STAR,
         START_ANCHOR
-      } = constants8.globChars(win32);
+      } = constants9.globChars(win32);
       const nodot = opts.dot ? NO_DOTS : NO_DOT;
       const slashDot = opts.dot ? NO_DOTS_SLASH : NO_DOT;
       const capture = opts.capture ? "" : "?:";
@@ -30054,7 +30054,7 @@ var require_picomatch = __commonJS({
     var scan = require_scan();
     var parse3 = require_parse4();
     var utils = require_utils3();
-    var constants8 = require_constants7();
+    var constants9 = require_constants7();
     var isObject3 = (val) => val && typeof val === "object" && !Array.isArray(val);
     var picomatch = (glob, options, returnState = false) => {
       if (Array.isArray(glob)) {
@@ -30182,7 +30182,7 @@ var require_picomatch = __commonJS({
         return /$^/;
       }
     };
-    picomatch.constants = constants8;
+    picomatch.constants = constants9;
     module2.exports = picomatch;
   }
 });
@@ -33397,6 +33397,7 @@ var import_node_path13 = __toESM(require("node:path"), 1);
 var import_promises = require("node:fs/promises");
 var import_node_fs = require("node:fs");
 var import_node_path = __toESM(require("node:path"), 1);
+var import_node_url = require("node:url");
 var import_yaml = __toESM(require_dist(), 1);
 
 // node_modules/.pnpm/zod@4.6.7/node_modules/zod/v4/classic/external.js
@@ -53358,7 +53359,14 @@ function checkDuplicateCaseNames(config2) {
 }
 
 // src/config/loader.ts
-var CONFIG_FILENAMES = ["recurspec.yml", "recurspec.yaml"];
+var CONFIG_FILENAMES = [
+  "recurspec.yml",
+  "recurspec.yaml",
+  "recurspec.config.ts",
+  "recurspec.config.mjs",
+  "recurspec.config.js"
+];
+var MODULE_EXTENSIONS = /* @__PURE__ */ new Set([".ts", ".mjs", ".js"]);
 function configNotFoundError(searchDir) {
   const err = new Error(
     "RecurSpec could not find a configuration file.\n\nLooked for:\n  " + CONFIG_FILENAMES.join("\n  ") + "\n\nSearched in:\n  " + searchDir + "\n\nCreate one with:\n\n  Run `recurspec init` to scaffold a starter config."
@@ -53373,6 +53381,87 @@ function toConfigError(message, hint, file2) {
   if (file2) err.file = file2;
   return err;
 }
+function isModuleConfigFile(filePath) {
+  return MODULE_EXTENSIONS.has(import_node_path.default.extname(filePath).toLowerCase());
+}
+function formatModuleLoadError(filePath, err) {
+  const ext = import_node_path.default.extname(filePath).toLowerCase();
+  const code = typeof err === "object" && err !== null && "code" in err ? String(err.code ?? "") : "";
+  const message = err instanceof Error ? err.message : String(err);
+  if (ext === ".ts" && code === "ERR_UNKNOWN_FILE_EXTENSION") {
+    return toConfigError(
+      "RecurSpec could not load TypeScript config " + filePath + " because this Node.js version (" + process.version + ") does not support native .ts imports.\n\n" + message,
+      "Upgrade to Node.js >=22.18, run with --experimental-strip-types, or use recurspec.config.mjs / recurspec.yml.",
+      filePath
+    );
+  }
+  if (ext === ".ts" && code === "ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX") {
+    return toConfigError(
+      "RecurSpec could not load TypeScript config " + filePath + " because it uses non-erasable TypeScript syntax.\n\n" + message,
+      "Keep recurspec.config.ts to erasable TypeScript syntax (avoid enums, namespaces, and parameter properties), or use recurspec.config.mjs / recurspec.yml.",
+      filePath
+    );
+  }
+  return toConfigError(
+    "RecurSpec could not load " + filePath + ".\n\n" + message,
+    "Ensure the module is valid ESM/CJS and exports the config object as default (or named `config`), then run recurspec validate.",
+    filePath
+  );
+}
+function validateLoadedData(filePath, data) {
+  const result = validateConfigObject(data);
+  if (!result.ok) {
+    const lines = result.issues.map((i2) => "  " + i2.path + "\n    " + i2.message);
+    throw toConfigError(
+      "Invalid RecurSpec configuration in " + filePath + ":\n\n" + lines.join("\n"),
+      "Run recurspec validate for details.",
+      filePath
+    );
+  }
+  const dupes = checkDuplicateCaseNames(result.config);
+  if (dupes.length > 0) {
+    throw toConfigError(
+      "Invalid RecurSpec configuration in " + filePath + ":\n\n  Duplicate case name(s): " + dupes.join(", "),
+      "Case names must be unique. Rename the duplicated cases.",
+      filePath
+    );
+  }
+  const resolved = import_node_path.default.resolve(filePath);
+  return {
+    config: result.config,
+    configPath: resolved,
+    configDir: import_node_path.default.dirname(resolved)
+  };
+}
+async function loadModuleConfig(filePath) {
+  const resolved = import_node_path.default.resolve(filePath);
+  try {
+    await (0, import_promises.access)(resolved, import_node_fs.constants.R_OK);
+  } catch {
+    throw toConfigError(
+      "RecurSpec could not read " + filePath + ".",
+      "Check that the file exists and is readable.",
+      filePath
+    );
+  }
+  let mod;
+  try {
+    const url2 = (0, import_node_url.pathToFileURL)(resolved).href;
+    mod = await import(url2);
+  } catch (err) {
+    throw formatModuleLoadError(filePath, err);
+  }
+  const record2 = typeof mod === "object" && mod !== null ? mod : {};
+  const data = "default" in record2 && record2["default"] !== void 0 ? record2["default"] : "config" in record2 && record2["config"] !== void 0 ? record2["config"] : void 0;
+  if (typeof data !== "object" || data === null || Array.isArray(data)) {
+    throw toConfigError(
+      "RecurSpec config " + filePath + " must export a configuration object as default (or named `config`).",
+      "Use `export default defineConfig({ version: 1, cases: [...] })`.",
+      filePath
+    );
+  }
+  return validateLoadedData(filePath, data);
+}
 async function findConfigFile(startDir, explicit) {
   if (explicit) {
     const resolved = import_node_path.default.isAbsolute(explicit) ? explicit : import_node_path.default.resolve(startDir, explicit);
@@ -53385,6 +53474,9 @@ async function findConfigFile(startDir, explicit) {
   return null;
 }
 async function loadConfigFile(filePath) {
+  if (isModuleConfigFile(filePath)) {
+    return loadModuleConfig(filePath);
+  }
   let raw;
   try {
     raw = await (0, import_promises.readFile)(filePath, "utf8");
@@ -53413,28 +53505,7 @@ async function loadConfigFile(filePath) {
       filePath
     );
   }
-  const result = validateConfigObject(data);
-  if (!result.ok) {
-    const lines = result.issues.map((i2) => "  " + i2.path + "\n    " + i2.message);
-    throw toConfigError(
-      "Invalid RecurSpec configuration in " + filePath + ":\n\n" + lines.join("\n"),
-      "Run recurspec validate for details.",
-      filePath
-    );
-  }
-  const dupes = checkDuplicateCaseNames(result.config);
-  if (dupes.length > 0) {
-    throw toConfigError(
-      "Invalid RecurSpec configuration in " + filePath + ":\n\n  Duplicate case name(s): " + dupes.join(", "),
-      "Case names must be unique. Rename the duplicated cases.",
-      filePath
-    );
-  }
-  return {
-    config: result.config,
-    configPath: import_node_path.default.resolve(filePath),
-    configDir: import_node_path.default.dirname(import_node_path.default.resolve(filePath))
-  };
+  return validateLoadedData(filePath, data);
 }
 async function resolveConfig(cwd, explicit) {
   const found = await findConfigFile(cwd, explicit);
@@ -53459,7 +53530,7 @@ function isPlainObject2(value) {
 }
 
 // node_modules/.pnpm/execa@9.6.1/node_modules/execa/lib/arguments/file-url.js
-var import_node_url = require("node:url");
+var import_node_url2 = require("node:url");
 var safeNormalizeFileUrl = (file2, name) => {
   const fileString = normalizeFileUrl(normalizeDenoExecPath(file2));
   if (typeof fileString !== "string") {
@@ -53469,7 +53540,7 @@ var safeNormalizeFileUrl = (file2, name) => {
 };
 var normalizeDenoExecPath = (file2) => isDenoExecPath(file2) ? file2.toString() : file2;
 var isDenoExecPath = (file2) => typeof file2 !== "string" && file2 && Object.getPrototypeOf(file2) === String.prototype;
-var normalizeFileUrl = (file2) => file2 instanceof URL ? (0, import_node_url.fileURLToPath)(file2) : file2;
+var normalizeFileUrl = (file2) => file2 instanceof URL ? (0, import_node_url2.fileURLToPath)(file2) : file2;
 
 // node_modules/.pnpm/execa@9.6.1/node_modules/execa/lib/methods/parameters.js
 var normalizeParameters = (rawFile, rawArguments = [], rawOptions = {}) => {
@@ -54337,10 +54408,10 @@ function pathKey(options = {}) {
 var import_node_util4 = require("node:util");
 var import_node_child_process2 = require("node:child_process");
 var import_node_path2 = __toESM(require("node:path"), 1);
-var import_node_url2 = require("node:url");
+var import_node_url3 = require("node:url");
 var execFileOriginal = (0, import_node_util4.promisify)(import_node_child_process2.execFile);
 function toPath(urlOrPath) {
-  return urlOrPath instanceof URL ? (0, import_node_url2.fileURLToPath)(urlOrPath) : urlOrPath;
+  return urlOrPath instanceof URL ? (0, import_node_url3.fileURLToPath)(urlOrPath) : urlOrPath;
 }
 function traversePathUp(startPath) {
   return {

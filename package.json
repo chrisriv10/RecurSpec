@@ -34,6 +34,14 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./vitest": {
+      "types": "./dist/integrations/vitest.d.ts",
+      "import": "./dist/integrations/vitest.js"
+    },
+    "./jest": {
+      "types": "./dist/integrations/jest.d.ts",
+      "import": "./dist/integrations/jest.js"
+    },
     "./schema.json": "./schema/recurspec.schema.json"
   },
   "files": [
@@ -67,6 +75,18 @@
     "picocolors": "^1.1.1",
     "yaml": "^2.9.0",
     "zod": "^4.6.7"
+  },
+  "peerDependencies": {
+    "jest": ">=29",
+    "vitest": ">=1"
+  },
+  "peerDependenciesMeta": {
+    "jest": {
+      "optional": true
+    },
+    "vitest": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",

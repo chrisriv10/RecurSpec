@@ -13,11 +13,18 @@ export type {
   StepSpec,
   FailureSpec,
   SafetySpec,
+  ExtractSpec,
+  StructuredErrorSpec,
+  AgentHygieneSpec,
   RecoveryCompletion,
   BackendRuntime,
   BackendLimits,
   BackendSpec
 } from "./types/config.js";
+
+export function defineConfig(config: RecurSpecConfig): RecurSpecConfig {
+  return config;
+}
 export type { ExecutionBackend, ResolvedBackendConfig } from "./runner/backend.js";
 export { resolveCompletionMode } from "./verify/verifier.js";
 export type {
