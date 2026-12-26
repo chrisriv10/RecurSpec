@@ -230,7 +230,9 @@ const caseSchema = z.object({
   recovery: recoverySchema.optional().describe("How to obtain and constrain recovery commands."),
   verify: verifySchema.optional().describe("Post-recovery verification rules (retry, goal, or custom)."),
   safety: safetySchema.optional().describe("Per-case safety policy overrides."),
-  hygiene: agentHygieneSchema.optional().describe("Opt-in non-TTY and copy-paste agent-readiness hygiene checks.")
+  hygiene: agentHygieneSchema.optional().describe("Opt-in non-TTY and copy-paste agent-readiness hygiene checks."),
+  knownBroken: z.boolean().optional().describe("Mark a known failing contract so CI tracks it without failing the exit code."),
+  knownBrokenReason: z.string().min(1).optional().describe("Optional reason or issue reference for knownBroken: true.")
 });
 
 const backendLimitsSchema = z

@@ -2,8 +2,9 @@ import { access, readFile } from "node:fs/promises";
 import { constants, existsSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { parse as parseYaml } from "yaml";
+import { LineCounter, isMap, isPair, isScalar, isSeq, parseDocument } from "yaml";
 import { checkDuplicateCaseNames, validateConfigObject, type ParsedConfig } from "./schema.js";
+import type { CaseSourceLocation } from "../types/result.js";
 
 export const CONFIG_FILENAMES = [
   "recurspec.yml",
@@ -19,6 +20,37 @@ export interface LoadedConfig {
   config: ParsedConfig;
   configPath: string;
   configDir: string;
+  caseLocations?: Record<string, CaseSourceLocation>;
+}
+
+export function toPosixRelativePath(filePath: string, baseDir: string): string {
+  const normalizedFile = filePath.replace(/\\/g, "/");
+  if (!path.isAbsolute(filePath) && !/^[A-Za-z]:\//.test(normalizedFile)) {
+    return normalizedFile;
+  }
+  const rel = path.relative(baseDir, filePath);
+  return rel.split(path.sep).join("/").replace(/\\/g, "/");
+}
+
+function extractCaseLocations(doc: ReturnType<typeof parseDocument>, lineCounter: LineCounter, resolvedPath: string): Record<string, CaseSourceLocation> {
+  const locations: Record<string, CaseSourceLocation> = {};
+  if (!isMap(doc.contents)) return locations;
+  const casesNode = doc.get("cases", true);
+  if (!isSeq(casesNode)) return locations;
+  for (const item of casesNode.items) {
+    if (!isMap(item)) continue;
+    const namePair = item.items.find(
+      (entry) => isPair(entry) && isScalar(entry.key) && entry.key.value === "name"
+    );
+    if (!namePair || !isPair(namePair) || !isScalar(namePair.value) || typeof namePair.value.value !== "string") {
+      continue;
+    }
+    const keyRange = isScalar(namePair.key) ? namePair.key.range : undefined;
+    const offset = keyRange?.[0] ?? item.range?.[0] ?? 0;
+    const line = lineCounter.linePos(offset).line;
+    locations[namePair.value.value] = { file: resolvedPath, line };
+  }
+  return locations;
 }
 
 export interface ConfigError extends Error {
@@ -87,7 +119,11 @@ export function formatModuleLoadError(filePath: string, err: unknown): ConfigErr
   );
 }
 
-function validateLoadedData(filePath: string, data: unknown): LoadedConfig {
+function validateLoadedData(
+  filePath: string,
+  data: unknown,
+  caseLocations?: Record<string, CaseSourceLocation>
+): LoadedConfig {
   const result = validateConfigObject(data);
   if (!result.ok) {
     const lines = result.issues.map((i) => "  " + i.path + "\n    " + i.message);
@@ -109,7 +145,8 @@ function validateLoadedData(filePath: string, data: unknown): LoadedConfig {
   return {
     config: result.config,
     configPath: resolved,
-    configDir: path.dirname(resolved)
+    configDir: path.dirname(resolved),
+    ...(caseLocations && Object.keys(caseLocations).length > 0 ? { caseLocations } : {})
   };
 }
 
@@ -179,8 +216,15 @@ export async function loadConfigFile(filePath: string): Promise<LoadedConfig> {
     );
   }
   let data: unknown;
+  let caseLocations: Record<string, CaseSourceLocation> | undefined;
   try {
-    data = parseYaml(raw);
+    const lineCounter = new LineCounter();
+    const doc = parseDocument(raw, { lineCounter });
+    if (doc.errors.length > 0) {
+      throw new Error(doc.errors.map((e) => e.message).join("\n"));
+    }
+    data = doc.toJS();
+    caseLocations = extractCaseLocations(doc, lineCounter, path.resolve(filePath));
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     throw toConfigError(
@@ -196,7 +240,7 @@ export async function loadConfigFile(filePath: string): Promise<LoadedConfig> {
       filePath
     );
   }
-  return validateLoadedData(filePath, data);
+  return validateLoadedData(filePath, data, caseLocations);
 }
 
 export async function resolveConfig(cwd: string, explicit?: string): Promise<LoadedConfig> {

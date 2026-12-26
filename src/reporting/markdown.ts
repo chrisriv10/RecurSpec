@@ -1,4 +1,6 @@
-import type { RunResult } from "../types/result.js";
+import type { CaseResult, RunResult } from "../types/result.js";
+import { renderBaselineMarkdown } from "./baseline.js";
+import { renderMermaidBlock, renderTraceMermaid } from "./mermaid.js";
 
 export function renderMarkdown(result: RunResult): string {
   const lines: string[] = [];
@@ -37,7 +39,54 @@ export function renderMarkdown(result: RunResult): string {
     }
     lines.push("| " + icon + " | " + escCell(c.name) + " | " + escCell(recovery) + " |");
   }
+  const traceCases = result.cases.filter(
+    (c) => (c.status !== "PASS" || c.hops > 1) && (c.trace.edges.length > 0 || c.trace.nodes.length > 0)
+  );
+  if (traceCases.length > 0) {
+    lines.push("");
+    for (const c of traceCases) {
+      lines.push(...renderTraceDetails(c));
+    }
+  }
+  if (result.baseline) {
+    lines.push("");
+    lines.push(renderBaselineMarkdown(result.baseline));
+  }
   return lines.join("\n") + "\n";
+}
+
+function renderTraceDetails(c: CaseResult): string[] {
+  const escHtml = (text: string): string =>
+    text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  const fenceSafe = (text: string): string => text.replace(/```/g, "'''").trimEnd();
+  const out: string[] = [];
+  const label = escHtml(c.name + " (" + c.status + ")");
+  out.push("<details>");
+  out.push("<summary>Trace: " + label + "</summary>");
+  out.push("");
+  out.push(renderMermaidBlock(renderTraceMermaid(c.trace)));
+  if (c.initialFailure?.stderr && c.initialFailure.stderr.trim().length > 0) {
+    out.push("");
+    out.push("<details>");
+    out.push("<summary>Initial stderr</summary>");
+    out.push("");
+    out.push("```text");
+    out.push(fenceSafe(c.initialFailure.stderr.slice(0, 4000)));
+    out.push("```");
+    out.push("</details>");
+  }
+  if (c.trace.path.length > 0) {
+    out.push("");
+    out.push("<details>");
+    out.push("<summary>Execution path</summary>");
+    out.push("");
+    out.push("```text");
+    out.push(fenceSafe(c.trace.path.join("\n").slice(0, 4000)));
+    out.push("```");
+    out.push("</details>");
+  }
+  out.push("</details>");
+  return out;
 }
 
 function escCell(text: string): string {

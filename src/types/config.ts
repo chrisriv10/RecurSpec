@@ -130,6 +130,8 @@ export interface RecoveryCase {
   verify?: VerifySpec;
   safety?: SafetySpec;
   hygiene?: AgentHygieneSpec;
+  knownBroken?: boolean;
+  knownBrokenReason?: string;
 }
 
 export type BackendRuntime = "local" | "docker" | "podman";

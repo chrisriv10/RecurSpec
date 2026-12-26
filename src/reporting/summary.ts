@@ -22,6 +22,9 @@ export function buildSummary(cases: CaseResult[], seed?: number): RunSummary {
     .slice(0, 5)
     .map((c) => ({ name: c.name, durationMs: c.durationMs }));
 
+  const knownBrokenFailed = cases.filter((c) => c.knownBroken === true && c.status !== "PASS").length;
+  const unexpectedPasses = cases.filter((c) => c.knownBroken === true && c.status === "PASS").length;
+
   const summary: RunSummary = {
     total: cases.length,
     passed,
@@ -33,13 +36,22 @@ export function buildSummary(cases: CaseResult[], seed?: number): RunSummary {
     blocked: byStatus["BLOCKED_RECOVERY"] ?? 0,
     loops: byStatus["RECOVERY_LOOP"] ?? 0,
     deadEnds: (byStatus["RECOVERY_DEAD_END"] ?? 0) + (byStatus["PARTIAL_RECOVERY"] ?? 0),
-    invalidFailureStates: (byStatus["NO_FAILURE"] ?? 0) + (byStatus["FAILURE_MISMATCH"] ?? 0)
+    invalidFailureStates: (byStatus["NO_FAILURE"] ?? 0) + (byStatus["FAILURE_MISMATCH"] ?? 0),
+    knownBrokenFailed,
+    unexpectedPasses
   };
   if (seed !== undefined) summary.seed = seed;
   return summary;
 }
 
 export function buildRunResult(cases: CaseResult[], warnings: string[], seed?: number): RunResult {
-  return { version: 1, summary: buildSummary(cases, seed), cases, warnings };
+  const allWarnings = [...warnings];
+  for (const c of cases) {
+    if (c.knownBroken === true && c.status === "PASS") {
+      const note = "Unexpected pass: case " + c.name + " is marked knownBroken but passed.";
+      if (!allWarnings.includes(note)) allWarnings.push(note);
+    }
+  }
+  return { version: 1, summary: buildSummary(cases, seed), cases, warnings: allWarnings };
 }
 

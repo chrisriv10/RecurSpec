@@ -31,10 +31,13 @@ program
   .option("--cpus <cpus>", "Container CPU limit (e.g. 1 or 0.5)")
   .option("--memory <memory>", "Container memory limit (e.g. 256m or 1g)")
   .option("--pids <limit>", "Container PID limit (positive integer)")
+  .option("--baseline <file>", "Compare results against a previous JSON report")
+  .option("--fail-on-regression", "Exit 1 only on regressions relative to --baseline")
+  .option("--min-recovery-rate <percent>", "Exit 1 if recovery rate falls below this 0-100 threshold")
   .action(
     async (
       config: string | undefined,
-      options: { case: string[]; tag: string[]; format: string; verbose?: boolean; failFast?: boolean; seed?: string; debug?: boolean; dryRun?: boolean; backend?: string; image?: string; cpus?: string; memory?: string; pids?: string }
+      options: { case: string[]; tag: string[]; format: string; verbose?: boolean; failFast?: boolean; seed?: string; debug?: boolean; dryRun?: boolean; backend?: string; image?: string; cpus?: string; memory?: string; pids?: string; baseline?: string; failOnRegression?: boolean; minRecoveryRate?: string }
     ) => {
       process.exitCode = await testCommand(process.cwd(), {
         config,
@@ -50,7 +53,10 @@ program
         image: options.image,
         cpus: options.cpus,
         memory: options.memory,
-        pids: options.pids
+        pids: options.pids,
+        baseline: options.baseline,
+        failOnRegression: options.failOnRegression,
+        minRecoveryRate: options.minRecoveryRate
       });
     }
   );
@@ -76,8 +82,9 @@ program
   .description("Explain a recovery contract without running it")
   .argument("<case>", "Name of the case to explain")
   .option("--config <path>", "Path to the config file")
-  .action(async (caseName: string, options: { config?: string }) => {
-    process.exitCode = await explainCommand(process.cwd(), caseName, options.config);
+  .option("--graph", "Render the planned recovery flow as a Mermaid flowchart")
+  .action(async (caseName: string, options: { config?: string; graph?: boolean }) => {
+    process.exitCode = await explainCommand(process.cwd(), caseName, options.config, { graph: options.graph });
   });
 
 program

@@ -12,6 +12,8 @@ import { renderJson } from "../../src/reporting/json-reporter.js";
 import { renderJUnit } from "../../src/reporting/junit.js";
 import { renderMarkdown } from "../../src/reporting/markdown.js";
 import { renderTerminal } from "../../src/reporting/terminal.js";
+import { diffAgainstBaseline, loadBaselineReport } from "../../src/reporting/baseline.js";
+import { emitAnnotations } from "./annotations.js";
 import { resolveInputs, toAbsolutePath, type ActionInputs } from "./inputs.js";
 import { sanitizeForLog } from "./sanitize.js";
 import {
@@ -106,6 +108,9 @@ async function run(): Promise<void> {
   // One execution; every representation below renders from this object.
   let result;
   try {
+    const baselineReport = inputs.baselinePath
+      ? await loadBaselineReport(toAbsolutePath(cwd, inputs.baselinePath))
+      : undefined;
     result = await runRecurSpec({
       cwd,
       configPath,
@@ -115,6 +120,9 @@ async function run(): Promise<void> {
       seed: inputs.seed,
       backend: inputs.backend
     });
+    if (baselineReport && inputs.baselinePath) {
+      result.baseline = diffAgainstBaseline(result, baselineReport, inputs.baselinePath);
+    }
   } catch (err) {
     const message = String((err as Error).message);
     const outcome = errorOutcome();
@@ -139,7 +147,11 @@ async function run(): Promise<void> {
     core.setOutput("markdown-path", "");
   }
 
-  const outcome = decideOutcome(result);
+  emitAnnotations(result, core, { cwd });
+  const outcome = decideOutcome(result, {
+    failOnRegression: inputs.failOnRegression,
+    minRecoveryRate: inputs.minRecoveryRate
+  });
   await writeSummary(composeSummary(result, outcome));
   setCountOutputs(outcome);
   if (outcome.failMessage !== null) {

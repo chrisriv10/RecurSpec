@@ -1,9 +1,9 @@
-import { resolveConfig, toConfigError } from "./config/loader.js";
+import { resolveConfig, toConfigError, toPosixRelativePath } from "./config/loader.js";
 import { createBackend, resolveBackendConfig } from "./runner/backend.js";
 import { runCase, runStepsBestEffort } from "./runner/runner.js";
 import { buildRunResult } from "./reporting/summary.js";
 import type { BackendSpec, RecurSpecConfig } from "./types/config.js";
-import type { CaseResult, RunResult } from "./types/result.js";
+import type { CaseResult, CaseSourceLocation, RunResult } from "./types/result.js";
 
 export type {
   RecurSpecConfig,
@@ -29,6 +29,9 @@ export type { ExecutionBackend, ResolvedBackendConfig } from "./runner/backend.j
 export { resolveCompletionMode } from "./verify/verifier.js";
 export type {
   CaseResult,
+  CaseSourceLocation,
+  BaselineCaseChange,
+  BaselineDiff,
   RunResult,
   RunSummary,
   CaseStatus,
@@ -58,6 +61,7 @@ export interface FilteredSelection {
   configDir: string;
   configPath: string;
   cases: RecurSpecConfig["cases"];
+  caseLocations?: Record<string, CaseSourceLocation>;
 }
 
 export async function selectCases(cwd: string, options: RunOptions = {}): Promise<FilteredSelection> {
@@ -80,12 +84,18 @@ export async function selectCases(cwd: string, options: RunOptions = {}): Promis
       loaded.configPath
     );
   }
-  return { config: loaded.config, configDir: loaded.configDir, configPath: loaded.configPath, cases };
+  return {
+    config: loaded.config,
+    configDir: loaded.configDir,
+    configPath: loaded.configPath,
+    cases,
+    ...(loaded.caseLocations ? { caseLocations: loaded.caseLocations } : {})
+  };
 }
 
 export async function runRecurSpec(options: RunOptions = {}): Promise<RunResult> {
   const cwd = options.cwd ?? process.cwd();
-  const { config, configDir, cases } = await selectCases(cwd, options);
+  const { config, configDir, cases, caseLocations } = await selectCases(cwd, options);
   const resolvedBackend = resolveBackendConfig(config, options.backend);
   const backend = createBackend(resolvedBackend);
   await backend.preflight?.();
@@ -99,14 +109,17 @@ export async function runRecurSpec(options: RunOptions = {}): Promise<RunResult>
     await runStepsBestEffort(config.beforeAll, base, warnings, "beforeAll");
 
     for (const kase of cases) {
+      const loc = caseLocations?.[kase.name];
+      const source = loc ? { file: toPosixRelativePath(loc.file, cwd), line: loc.line } : undefined;
       const result = await runCase(config, kase, {
         configDir,
         seed: options.seed,
         verbose: options.verbose,
-        backend
+        backend,
+        ...(source ? { source } : {})
       });
       results.push(result);
-      if (options.failFast && result.status !== "PASS") break;
+      if (options.failFast && result.status !== "PASS" && !result.knownBroken) break;
     }
 
     await runStepsBestEffort(config.afterAll, base, warnings, "afterAll");

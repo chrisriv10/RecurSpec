@@ -1,4 +1,6 @@
 import { resolveConfig } from "../../config/loader.js";
+import { buildCasePlan } from "../../planning/plan.js";
+import { renderPlanMermaid } from "../../reporting/mermaid.js";
 import { resolveBackendConfig } from "../../runner/backend.js";
 import { effectiveSafety } from "../../safety/policy.js";
 import { resolveCompletionMode } from "../../verify/verifier.js";
@@ -54,7 +56,12 @@ function workspaceLines(kase: RecoveryCase): string[] {
   return out;
 }
 
-export async function explainCommand(cwd: string, caseName: string, explicit?: string): Promise<number> {
+export async function explainCommand(
+  cwd: string,
+  caseName: string,
+  explicit?: string,
+  options: { graph?: boolean } = {}
+): Promise<number> {
   let loaded;
   try {
     loaded = await resolveConfig(cwd, explicit);
@@ -70,6 +77,17 @@ export async function explainCommand(cwd: string, caseName: string, explicit?: s
         "\n"
     );
     return 2;
+  }
+  if (options.graph) {
+    let plan;
+    try {
+      plan = buildCasePlan(loaded.config, kase);
+    } catch (err) {
+      process.stderr.write(String((err as Error).message) + "\n");
+      return 2;
+    }
+    process.stdout.write(renderPlanMermaid(plan).chart + "\n");
+    return 0;
   }
   const safety = effectiveSafety(loaded.config, kase);
   let backendLine = "local";

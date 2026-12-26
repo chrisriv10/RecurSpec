@@ -20,21 +20,14 @@ import { displayCommand, resolveCompletionMode, verifyCompletion, type VerifyOut
 import { maskSecrets } from "../util/secrets.js";
 import { debugLog } from "../util/debug.js";
 import type { RecoveryCase, RecurSpecConfig, StepSpec } from "../types/config.js";
-import type {
-  CaseResult,
-  CaseStatus,
-  ExecutedCommand,
-  ExtractedAdvice,
-  RecoveryDecision,
-  SafetyEvaluation,
-  VerificationDetail
-} from "../types/result.js";
+import type { CaseResult, CaseSourceLocation, CaseStatus, ExecutedCommand, ExtractedAdvice, RecoveryDecision, SafetyEvaluation, VerificationDetail } from "../types/result.js";
 
 export interface SuiteContext {
   configDir: string;
   seed?: number;
   verbose?: boolean;
   backend?: ExecutionBackend;
+  source?: CaseSourceLocation;
 }
 
 function slug(name: string): string {
@@ -162,10 +155,16 @@ export async function runCase(
       })),
       path: rawTrace.path.map(maskText)
     };
+    if (kase.knownBroken && finalStatus === "PASS") {
+      warnings.push("Case " + kase.name + " is marked knownBroken but passed unexpectedly. Consider removing knownBroken.");
+    }
     const result: CaseResult = {
       name: kase.name,
       description: kase.description,
       tags: kase.tags,
+      ...(ctx.source !== undefined ? { source: ctx.source } : {}),
+      ...(kase.knownBroken !== undefined ? { knownBroken: kase.knownBroken } : {}),
+      ...(kase.knownBrokenReason !== undefined ? { knownBrokenReason: maskText(kase.knownBrokenReason) } : {}),
       status: finalStatus,
       durationMs: Date.now() - started,
       hops: recoverySteps.length,

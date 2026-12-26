@@ -1272,6 +1272,15 @@
               }
             },
             "additionalProperties": false
+          },
+          "knownBroken": {
+            "description": "Mark a known failing contract so CI tracks it without failing the exit code.",
+            "type": "boolean"
+          },
+          "knownBrokenReason": {
+            "description": "Optional reason or issue reference for knownBroken: true.",
+            "type": "string",
+            "minLength": 1
           }
         },
         "required": [

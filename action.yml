@@ -58,6 +58,18 @@ inputs:
     description: Container PID limit (positive integer). Overrides config when set.
     required: false
     default: ""
+  baseline:
+    description: Path to a previous JSON report for regression comparison.
+    required: false
+    default: ""
+  fail-on-regression:
+    description: Fail only on regressions relative to baseline. Must be "true" or "false".
+    required: false
+    default: "false"
+  min-recovery-rate:
+    description: Minimum recovery rate percentage (0-100) required to pass.
+    required: false
+    default: ""
 outputs:
   status:
     description: Overall outcome. One of pass, failed, error, dry-run.

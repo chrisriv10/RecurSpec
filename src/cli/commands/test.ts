@@ -6,6 +6,7 @@ import { renderTerminal } from "../../reporting/terminal.js";
 import { renderJson } from "../../reporting/json-reporter.js";
 import { renderJUnit } from "../../reporting/junit.js";
 import { renderMarkdown } from "../../reporting/markdown.js";
+import { diffAgainstBaseline, hasActionableRegression, loadBaselineReport } from "../../reporting/baseline.js";
 import type { BackendLimits, BackendRuntime, BackendSpec } from "../../types/config.js";
 import { version as packageVersion } from "../version.js";
 
@@ -24,6 +25,24 @@ export interface TestCommandOptions {
   cpus?: string;
   memory?: string;
   pids?: string;
+  baseline?: string;
+  failOnRegression?: boolean;
+  minRecoveryRate?: string | number;
+}
+
+function parseMinRecoveryRate(value: string | number | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  const raw = typeof value === "number" ? String(value) : value.trim();
+  if (raw.length === 0) {
+    throw toConfigError("Invalid --min-recovery-rate value: expected a number between 0 and 100.");
+  }
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed < 0 || parsed > 100) {
+    throw toConfigError(
+      "Invalid --min-recovery-rate value " + JSON.stringify(value) + ": expected a number between 0 and 100."
+    );
+  }
+  return parsed;
 }
 
 function buildBackendOverride(options: TestCommandOptions): BackendSpec | undefined {
@@ -68,7 +87,13 @@ export async function testCommand(cwd: string, options: TestCommandOptions): Pro
   if (options.dryRun) return dryRunCommand(cwd, options, format);
 
   let result;
+  let minRecoveryRate: number | undefined;
   try {
+    minRecoveryRate = parseMinRecoveryRate(options.minRecoveryRate);
+    if (options.failOnRegression && !options.baseline) {
+      throw toConfigError("--fail-on-regression requires --baseline <file>.");
+    }
+    const baselineReport = options.baseline ? await loadBaselineReport(options.baseline) : undefined;
     const backendOverride = buildBackendOverride(options);
     result = await runRecurSpec({
       cwd,
@@ -80,6 +105,9 @@ export async function testCommand(cwd: string, options: TestCommandOptions): Pro
       verbose: options.verbose,
       backend: backendOverride
     });
+    if (baselineReport && options.baseline) {
+      result.baseline = diffAgainstBaseline(result, baselineReport, options.baseline);
+    }
   } catch (err) {
     const message = String((err as Error).message);
     if (format === "json") {
@@ -88,6 +116,23 @@ export async function testCommand(cwd: string, options: TestCommandOptions): Pro
       process.stderr.write(message + "\n");
     }
     return 2;
+  }
+
+  const failedByRate =
+    minRecoveryRate !== undefined &&
+    result.summary.recoveryRate !== null &&
+    result.summary.recoveryRate < minRecoveryRate;
+  if (failedByRate && minRecoveryRate !== undefined && result.summary.recoveryRate !== null) {
+    const rateMsg =
+      "Recovery rate " +
+      result.summary.recoveryRate.toFixed(1) +
+      "% is below --min-recovery-rate " +
+      minRecoveryRate +
+      "%.";
+    result.warnings.push(rateMsg);
+    if (format !== "json") {
+      process.stderr.write(rateMsg + "\n");
+    }
   }
 
   if (format === "json") {
@@ -100,7 +145,10 @@ export async function testCommand(cwd: string, options: TestCommandOptions): Pro
     process.stdout.write(renderTerminal(result, { verbose: options.verbose, version: packageVersion }) + "\n");
   }
 
-  const failed = result.summary.failed > 0;
+  const actionableFailed = result.summary.failed - result.summary.knownBrokenFailed;
+  const failed = options.failOnRegression && result.baseline
+    ? hasActionableRegression(result.baseline) || failedByRate
+    : actionableFailed > 0 || failedByRate;
   return exitCodeFor(format, failed);
 }
 

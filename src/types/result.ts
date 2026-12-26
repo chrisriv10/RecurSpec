@@ -90,10 +90,34 @@ export interface VerificationDetail {
   message: string;
 }
 
+export interface CaseSourceLocation {
+  file: string;
+  line: number;
+}
+
+export interface BaselineCaseChange {
+  name: string;
+  previousStatus: CaseStatus;
+  currentStatus: CaseStatus;
+  knownBroken?: boolean;
+}
+
+export interface BaselineDiff {
+  baselinePath: string;
+  regressions: BaselineCaseChange[];
+  resolved: BaselineCaseChange[];
+  unchangedFailures: BaselineCaseChange[];
+  newCases: Array<{ name: string; currentStatus: CaseStatus; knownBroken?: boolean }>;
+  removedCases: Array<{ name: string; previousStatus: CaseStatus }>;
+}
+
 export interface CaseResult {
   name: string;
   description?: string;
   tags?: string[];
+  source?: CaseSourceLocation;
+  knownBroken?: boolean;
+  knownBrokenReason?: string;
   status: CaseStatus;
   durationMs: number;
   hops: number;
@@ -140,6 +164,8 @@ export interface RunSummary {
   loops: number;
   deadEnds: number;
   invalidFailureStates: number;
+  knownBrokenFailed: number;
+  unexpectedPasses: number;
   seed?: number;
 }
 
@@ -148,5 +174,6 @@ export interface RunResult {
   summary: RunSummary;
   cases: CaseResult[];
   warnings: string[];
+  baseline?: BaselineDiff;
 }
 

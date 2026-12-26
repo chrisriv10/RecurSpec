@@ -22,6 +22,9 @@ export interface ActionInputs {
   junitPath: string | undefined;
   markdownPath: string | undefined;
   backend: BackendSpec | undefined;
+  baselinePath: string | undefined;
+  failOnRegression: boolean;
+  minRecoveryRate: number | undefined;
 }
 
 // Strict boolean parsing: GitHub boolean inputs are conventionally the
@@ -119,7 +122,24 @@ function parseBackendSpec(getInput: (name: string) => string): BackendSpec | und
 
 // `getInput` is the @actions/core getInput function (or a test double with
 // the same shape). All validation errors throw with the offending input name.
+export function parseMinRecoveryRate(raw: string): number | undefined {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return undefined;
+  const value = Number(trimmed);
+  if (!Number.isFinite(value) || value < 0 || value > 100) {
+    throw new Error(
+      "Invalid value for input " + JSON.stringify("min-recovery-rate") + ": " + JSON.stringify(raw) + ". Expected a number between 0 and 100."
+    );
+  }
+  return value;
+}
+
 export function resolveInputs(getInput: (name: string) => string): ActionInputs {
+  const baselinePath = optionalPath(getInput("baseline"));
+  const failOnRegression = parseBoolean("fail-on-regression", getInput("fail-on-regression").trim() || "false");
+  if (failOnRegression && baselinePath === undefined) {
+    throw new Error('Input "fail-on-regression" requires input "baseline" to be set.');
+  }
   return {
     config: getInput("config").trim() || "recurspec.yml",
     format: parseFormat(getInput("format").trim() || "human"),
@@ -130,6 +150,9 @@ export function resolveInputs(getInput: (name: string) => string): ActionInputs 
     seed: parseSeed(getInput("seed")),
     junitPath: optionalPath(getInput("junit")),
     markdownPath: optionalPath(getInput("markdown")),
-    backend: parseBackendSpec(getInput)
+    backend: parseBackendSpec(getInput),
+    baselinePath,
+    failOnRegression,
+    minRecoveryRate: parseMinRecoveryRate(getInput("min-recovery-rate"))
   };
 }

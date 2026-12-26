@@ -1,5 +1,6 @@
 import pc from "picocolors";
 import type { CaseResult, RunResult } from "../types/result.js";
+import { renderBaselineTerminal } from "./baseline.js";
 
 export function isColorSupported(env: NodeJS.ProcessEnv = process.env): boolean {
   if (env["NO_COLOR"] !== undefined && env["NO_COLOR"] !== "") return false;
@@ -76,11 +77,17 @@ export function renderTerminal(result: RunResult, options: { verbose?: boolean; 
   if (s.loops > 0) lines.push(s.loops + (s.loops === 1 ? " recovery loop" : " recovery loops"));
   if (s.blocked > 0) lines.push(s.blocked + " blocked commands");
   if (s.invalidFailureStates > 0) lines.push(s.invalidFailureStates + " invalid failure states");
+  if (s.knownBrokenFailed > 0) lines.push(s.knownBrokenFailed + " known-broken failures (non-blocking)");
+  if (s.unexpectedPasses > 0) lines.push(s.unexpectedPasses + " unexpected pass(es) (marked knownBroken)");
   lines.push("");
   lines.push("Recovery rate: " + (s.recoveryRate === null ? "n/a (no valid failure states)" : s.recoveryRate.toFixed(1) + "%"));
   lines.push("Median hops: " + (s.hops.median === null ? "n/a" : String(s.hops.median)));
   lines.push("Maximum hops: " + s.hops.max);
   if (s.seed !== undefined) lines.push("Seed: " + s.seed);
+  if (result.baseline) {
+    lines.push("");
+    lines.push(renderBaselineTerminal(result.baseline));
+  }
   for (const w of result.warnings) lines.push("warning: " + w);
   return lines.join("\n");
 }

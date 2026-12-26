@@ -388,3 +388,79 @@ describe("recurspec backend CLI flags", () => {
     }
   });
 });
+
+describe("recurspec CI triage flags and YAML line mapping", () => {
+  it("records 1-indexed YAML case source locations and renders explain --graph as Mermaid", async () => {
+    const project = await makeProject(PASSING_CONFIG);
+    try {
+      const res = await runCli(project, ["test", "--format", "json"]);
+      expect(res.code).toBe(0);
+      const parsed = JSON.parse(res.stdout) as { cases: Array<{ source?: { file: string; line: number } }> };
+      expect(parsed.cases[0]?.source).toEqual({ file: "recurspec.yml", line: 3 });
+
+      const graphRes = await runCli(project, ["explain", "cli-pass", "--graph"]);
+      expect(graphRes.code).toBe(0);
+      expect(graphRes.stdout).toContain("flowchart LR");
+      expect(graphRes.stdout).toContain("Retry original command");
+      expect(graphRes.stdout).toContain("PASS");
+    } finally {
+      await rm(project, { recursive: true, force: true });
+    }
+  });
+
+  it("validates --fail-on-regression and --min-recovery-rate cleanly with exit code 2", async () => {
+    const project = await makeProject(PASSING_CONFIG);
+    try {
+      const noBase = await runCli(project, ["test", "--fail-on-regression"]);
+      expect(noBase.code).toBe(2);
+      expect(noBase.stderr).toContain("--baseline");
+
+      const badRate = await runCli(project, ["test", "--min-recovery-rate", "150"]);
+      expect(badRate.code).toBe(2);
+      expect(badRate.stderr).toContain("--min-recovery-rate");
+    } finally {
+      await rm(project, { recursive: true, force: true });
+    }
+  });
+
+  it("supports --baseline, --fail-on-regression, --min-recovery-rate, and knownBroken end-to-end", async () => {
+    const failingCfg = PASSING_CONFIG.replace(
+      "      exitCode: 0\n",
+      "      exitCode: 0\n      stdout:\n        contains: never-matches\n"
+    );
+    const project = await makeProject(failingCfg);
+    try {
+      const basePath = path.join(project, "baseline.json");
+      const first = await runCli(project, ["test", "--format", "json"]);
+      expect(first.code).toBe(1);
+      await writeFile(basePath, first.stdout, "utf8");
+
+      const unchanged = await runCli(project, ["test", "--baseline", "baseline.json", "--fail-on-regression"]);
+      expect(unchanged.code).toBe(0);
+      expect(unchanged.stdout).toContain("0 regression(s), 0 resolved, 1 unchanged failure(s)");
+
+      const lowRate = await runCli(project, ["test", "--baseline", "baseline.json", "--fail-on-regression", "--min-recovery-rate", "50"]);
+      expect(lowRate.code).toBe(1);
+      expect(lowRate.stderr).toContain("below --min-recovery-rate 50%");
+
+      await writeFile(
+        path.join(project, "recurspec.yml"),
+        failingCfg.replace("  - name: cli-pass", "  - name: cli-pass\n    knownBroken: true\n    knownBrokenReason: issue-42"),
+        "utf8"
+      );
+      const kbRes = await runCli(project, ["test", "--format", "json"]);
+      expect(kbRes.code).toBe(0);
+      const kbParsed = JSON.parse(kbRes.stdout) as {
+        summary: { knownBrokenFailed: number; failed: number };
+        cases: Array<{ status: string; knownBroken?: boolean; knownBrokenReason?: string }>;
+      };
+      expect(kbParsed.cases[0]?.status).toBe("PARTIAL_RECOVERY");
+      expect(kbParsed.cases[0]?.knownBroken).toBe(true);
+      expect(kbParsed.cases[0]?.knownBrokenReason).toBe("issue-42");
+      expect(kbParsed.summary.knownBrokenFailed).toBe(1);
+      expect(kbParsed.summary.failed).toBe(1);
+    } finally {
+      await rm(project, { recursive: true, force: true });
+    }
+  });
+});

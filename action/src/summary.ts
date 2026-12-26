@@ -5,7 +5,30 @@
 // cannot drift from product reporting.
 
 import type { RunResult } from "../../src/types/result.js";
+import { hasActionableRegression } from "../../src/reporting/baseline.js";
 import { renderMarkdown } from "../../src/reporting/markdown.js";
+
+// Safely below GitHub's 1 MiB (1,048,576 byte) Job Summary limit.
+export const MAX_JOB_SUMMARY_BYTES = 950 * 1024;
+const TRUNCATION_NOTICE = "\n\n> _Summary truncated to stay under GitHub's 1 MiB Job Summary limit._\n";
+
+export function truncateSummaryBytes(markdown: string, maxBytes: number = MAX_JOB_SUMMARY_BYTES): string {
+  if (Buffer.byteLength(markdown, "utf8") <= maxBytes) return markdown;
+  const noticeBytes = Buffer.byteLength(TRUNCATION_NOTICE, "utf8");
+  const budget = Math.max(0, maxBytes - noticeBytes);
+  const buf = Buffer.from(markdown, "utf8");
+  let end = budget;
+  // Walk back off any UTF-8 continuation bytes so we never emit replacement chars.
+  while (end > 0 && (buf[end]! & 0xc0) === 0x80) {
+    end -= 1;
+  }
+  let sliced = buf.subarray(0, end).toString("utf8");
+  const lastNewline = sliced.lastIndexOf("\n");
+  if (lastNewline > sliced.length / 2) {
+    sliced = sliced.slice(0, lastNewline);
+  }
+  return sliced + TRUNCATION_NOTICE;
+}
 
 export type ActionStatus = "pass" | "failed" | "error" | "dry-run";
 
@@ -22,17 +45,46 @@ export interface ActionOutcome {
 // A real execution always carries its counts. failed > 0 fails the step but
 // the message stays at the suite level; per-case evidence lives in the logs
 // and the summary table.
-export function decideOutcome(result: RunResult): ActionOutcome {
+export interface OutcomeOptions {
+  failOnRegression?: boolean;
+  minRecoveryRate?: number;
+}
+
+export function decideOutcome(result: RunResult, options: OutcomeOptions = {}): ActionOutcome {
   const total = result.summary.total;
   const passed = result.summary.passed;
   const failed = result.summary.failed;
-  if (failed > 0) {
+  const actionableFailed = failed - result.summary.knownBrokenFailed;
+  const rateFailed =
+    options.minRecoveryRate !== undefined &&
+    result.summary.recoveryRate !== null &&
+    result.summary.recoveryRate < options.minRecoveryRate;
+  const regressed =
+    Boolean(options.failOnRegression && result.baseline && hasActionableRegression(result.baseline));
+  const shouldFail = options.failOnRegression && result.baseline ? regressed || rateFailed : actionableFailed > 0 || rateFailed;
+
+  if (shouldFail) {
+    const reasons: string[] = [];
+    if (options.failOnRegression && result.baseline && regressed) {
+      reasons.push("Regressions detected relative to baseline.");
+    } else if (actionableFailed > 0) {
+      reasons.push(actionableFailed + " of " + total + " recovery contracts failed.");
+    }
+    if (rateFailed && options.minRecoveryRate !== undefined && result.summary.recoveryRate !== null) {
+      reasons.push(
+        "Recovery rate " +
+          result.summary.recoveryRate.toFixed(1) +
+          "% is below minimum " +
+          options.minRecoveryRate +
+          "%."
+      );
+    }
     return {
       status: "failed",
       total,
       passed,
       failed,
-      failMessage: failed + " of " + total + " recovery contracts failed."
+      failMessage: reasons.join(" ")
     };
   }
   return { status: "pass", total, passed, failed, failMessage: null };
@@ -58,13 +110,20 @@ export function composeSummary(result: RunResult, outcome: ActionOutcome): strin
   const lines: string[] = [];
   lines.push("# RecurSpec");
   lines.push("");
-  lines.push(
+  const counts: string[] = [
     outcome.passed + " passed, " + outcome.failed + " failed, " + outcome.total + " total."
-  );
+  ];
+  if (result.summary.knownBrokenFailed > 0) {
+    counts.push(result.summary.knownBrokenFailed + " known-broken failure(s) (non-blocking).");
+  }
+  if (result.summary.unexpectedPasses > 0) {
+    counts.push(result.summary.unexpectedPasses + " unexpected pass(es) (marked knownBroken).");
+  }
+  lines.push(counts.join(" "));
   lines.push("");
   lines.push(renderMarkdown(result).trimEnd());
   lines.push("");
-  return lines.join("\n");
+  return truncateSummaryBytes(lines.join("\n"));
 }
 
 // Minimal summary for configuration and usage errors, which never produce a
@@ -80,7 +139,7 @@ export function composeErrorSummary(message: string): string {
   lines.push(message.replace(/```/g, "'''").trimEnd().slice(0, 4000));
   lines.push("```");
   lines.push("");
-  return lines.join("\n");
+  return truncateSummaryBytes(lines.join("\n"));
 }
 
 // Dry-run summary embeds the CLI's own plan rendering verbatim, so Action
@@ -96,5 +155,5 @@ export function composePlanSummary(planCount: number, renderedPlan: string): str
   lines.push(renderedPlan.replace(/```/g, "'''").trimEnd());
   lines.push("```");
   lines.push("");
-  return lines.join("\n");
+  return truncateSummaryBytes(lines.join("\n"));
 }
