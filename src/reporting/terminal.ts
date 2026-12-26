@@ -156,6 +156,8 @@ function humanDetail(c: CaseResult): string {
     }
     case "BLOCKED_RECOVERY":
       return "BLOCKED RECOVERY COMMAND\n" + (c.blockedReason ?? "Blocked by safety policy.");
+    case "UNBOUND_PLACEHOLDER":
+      return "UNBOUND PLACEHOLDER\n" + (c.failureDetail ?? "Recovery command contains unbound placeholder(s).");
     case "RECOVERY_COMMAND_FAILED":
       return "The recovery command ran but failed.\n" + (c.failureDetail ?? "");
     case "PARTIAL_RECOVERY":

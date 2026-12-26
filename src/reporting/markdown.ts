@@ -28,6 +28,8 @@ export function renderMarkdown(result: RunResult): string {
       const rationale = c.decision?.ambiguity_reason ?? c.decision?.evidence;
       const evidence = rationale ? " - " + rationale : "";
       recovery = c.status + " after `" + chain + "`: " + candidates.join(", ") + extra + evidence;
+    } else if (c.status === "UNBOUND_PLACEHOLDER" && c.unboundPlaceholders && c.unboundPlaceholders.length > 0) {
+      recovery = c.status + " after `" + chain + "`: " + c.unboundPlaceholders.join(", ");
     } else {
       recovery = c.status + " after `" + chain + "`";
     }

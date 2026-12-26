@@ -53145,8 +53145,27 @@ var recoverySchema = external_exports.object({
   source: external_exports.enum(["output", "structured", "explicit"]).optional(),
   format: external_exports.enum(["json", "text"]).optional(),
   extract: external_exports.object({
-    mode: external_exports.enum(["command", "all"]).optional()
-  }).optional(),
+    mode: external_exports.enum(["command", "all"]).optional(),
+    pattern: external_exports.string().min(1, "recovery.extract.pattern must be a non-empty regular expression.").refine((value) => {
+      try {
+        new RegExp(value);
+        return true;
+      } catch {
+        return false;
+      }
+    }, "recovery.extract.pattern must be a valid regular expression.").optional().describe("Custom deterministic regex pattern used to extract a single recovery command."),
+    group: external_exports.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "recovery.extract.group must be a valid named capture group identifier.").optional().describe("Named capture group inside recovery.extract.pattern containing the command.")
+  }).superRefine((extract, ctx) => {
+    if (extract.group !== void 0 && extract.pattern === void 0) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["group"],
+        message: "recovery.extract.group requires recovery.extract.pattern to be set."
+      });
+    }
+  }).optional().describe("Recovery command extraction options."),
+  placeholders: external_exports.record(external_exports.string().min(1), external_exports.string()).optional().describe('Explicit literal placeholder substitutions applied before safety checks (e.g. "<branch>": "main").'),
+  onUnboundPlaceholder: external_exports.enum(["fail", "ignore"]).optional().describe("Behavior when <token> or {token} placeholders remain unbound after substitution (default: fail)."),
   steps: external_exports.array(stepSchema).optional(),
   prefer: external_exports.array(external_exports.enum(["stderr", "stdout"])).optional(),
   allowCommands: external_exports.array(external_exports.string()).optional(),
@@ -61302,6 +61321,97 @@ function isPlausibleCommand(command) {
   return /^[A-Za-z0-9_@.][A-Za-z0-9_@.:/\\-]*$/.test(command);
 }
 
+// src/recovery/placeholders.ts
+var UNBOUND_PLACEHOLDER_PATTERN = /<[A-Za-z_][A-Za-z0-9_.-]*>|\{[A-Za-z_][A-Za-z0-9_.-]*\}/g;
+function escapeRegexLiteral(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+function findUnboundPlaceholders(text) {
+  const found = [];
+  const seen = /* @__PURE__ */ new Set();
+  UNBOUND_PLACEHOLDER_PATTERN.lastIndex = 0;
+  let match;
+  while ((match = UNBOUND_PLACEHOLDER_PATTERN.exec(text)) !== null) {
+    const token = match[0];
+    if (!seen.has(token)) {
+      seen.add(token);
+      found.push(token);
+    }
+  }
+  return found;
+}
+function findUnboundInAdvice(command, args) {
+  const found = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const part of [command, ...args]) {
+    for (const token of findUnboundPlaceholders(part)) {
+      if (!seen.has(token)) {
+        seen.add(token);
+        found.push(token);
+      }
+    }
+  }
+  return found;
+}
+function substitutePlaceholders(command, args, raw, placeholders) {
+  if (!placeholders) return { command, args: [...args], raw, substituted: false };
+  const entries = Object.entries(placeholders).filter(([key]) => key.length > 0);
+  if (entries.length === 0) return { command, args: [...args], raw, substituted: false };
+  const ordered = entries.sort((a2, b) => b[0].length - a2[0].length);
+  const lookup = new Map(ordered);
+  const pattern = new RegExp(ordered.map(([key]) => escapeRegexLiteral(key)).join("|"), "g");
+  let substituted = false;
+  const replaceOnce = (text) => text.replace(pattern, (match) => {
+    substituted = true;
+    return lookup.get(match) ?? match;
+  });
+  return {
+    command: replaceOnce(command),
+    args: args.map(replaceOnce),
+    raw: replaceOnce(raw),
+    substituted
+  };
+}
+function extractWithCustomPattern(stdout, stderr, spec) {
+  let re;
+  try {
+    re = new RegExp(spec.pattern);
+  } catch {
+    return [];
+  }
+  const out = [];
+  const streams = [
+    { text: stderr, source: "stderr" },
+    { text: stdout, source: "stdout" }
+  ];
+  for (const { text, source } of streams) {
+    const clean = stripAnsi(text).replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+    const match = re.exec(clean);
+    if (!match) continue;
+    const captured = spec.group ? match.groups?.[spec.group] : match[1] ?? match[0];
+    if (captured === void 0) continue;
+    const raw = captured.trim();
+    if (raw.length === 0 || raw.length > 300 || raw.includes("\n") || raw.includes("\r")) continue;
+    const tokenized = tokenizeCommandLine(raw);
+    if (!tokenized) continue;
+    const before = clean.slice(0, match.index);
+    const lines = before.split("\n");
+    const line = lines.length;
+    const column = (lines[lines.length - 1] ?? "").length;
+    out.push({
+      command: tokenized.command,
+      args: tokenized.args,
+      raw,
+      source,
+      line,
+      column,
+      confidence: 0.95,
+      pattern: "custom-pattern"
+    });
+  }
+  return out;
+}
+
 // src/recovery/ranking.ts
 function baseName(cmd) {
   return cmd.split("/").pop()?.split("\\").pop()?.toLowerCase().replace(/\.(exe|cmd|bat)$/, "") ?? cmd;
@@ -61483,7 +61593,10 @@ function deriveRecoveryPlan(kase, failure2, options) {
     }
     return { kind: "none", all: [] };
   }
-  const extracted = extractFromStreams(failure2.stdout, failure2.stderr, {
+  const extracted = recovery.extract?.pattern ? extractWithCustomPattern(failure2.stdout, failure2.stderr, {
+    pattern: recovery.extract.pattern,
+    group: recovery.extract.group
+  }) : extractFromStreams(failure2.stdout, failure2.stderr, {
     mode: recovery.extract?.mode ?? "command"
   });
   const ranked = rankCandidates(extracted, {
@@ -62190,6 +62303,7 @@ async function runCase(config2, kase, ctx) {
   let failureMatched = false;
   let failureDetail;
   let blockedReason;
+  let unboundPlaceholders;
   let errorDetail;
   const finish = async (finalStatus) => {
     const failed = finalStatus !== "PASS";
@@ -62263,6 +62377,7 @@ async function runCase(config2, kase, ctx) {
       selectedAdvice: selectedAdvice ? maskAdvice(selectedAdvice) : null,
       recoverySteps: recoverySteps.map(maskCmd),
       blockedReason: maskOpt(blockedReason),
+      ...unboundPlaceholders !== void 0 ? { unboundPlaceholders: unboundPlaceholders.map(maskText) } : {},
       safetyEvaluations: safetyEvaluations.map((entry) => ({
         ...entry,
         command: maskText(entry.command),
@@ -62476,25 +62591,44 @@ async function runCase(config2, kase, ctx) {
     graph.addNode("recovery_result", displayCommand(command, args) + " -> exit " + String(result.exitCode));
     return { result };
   };
+  const placeholders = kase.recovery?.placeholders;
+  const onUnboundPlaceholder = kase.recovery?.onUnboundPlaceholder ?? "fail";
+  const prepareAdvice = (candidate) => {
+    const sub = substitutePlaceholders(candidate.command, candidate.args, candidate.raw, placeholders);
+    const prepared = sub.substituted ? { ...candidate, command: sub.command, args: sub.args, raw: sub.raw } : candidate;
+    if (onUnboundPlaceholder !== "ignore") {
+      const missing = findUnboundInAdvice(prepared.command, prepared.args);
+      if (missing.length > 0) {
+        return { ok: false, missing, candidate: prepared };
+      }
+    }
+    return { ok: true, candidate: prepared };
+  };
   const sequenceBudgetError = (required2) => {
     const remaining = maxHops - recoverySteps.length;
     if (required2 <= remaining) return void 0;
     return "Required recovery sequence has " + required2 + " step(s), but only " + remaining + " of " + maxHops + " recovery hop(s) remain. RecurSpec refuses to run a partial required sequence.";
   };
   const preflightSequence = (candidates) => {
-    const evaluations = candidates.map(
+    const preparedCandidates = [];
+    for (const candidate of candidates) {
+      const prep = prepareAdvice(candidate);
+      if (!prep.ok) return { ok: false, kind: "unbound", missing: prep.missing };
+      preparedCandidates.push(prep.candidate);
+    }
+    const evaluations = preparedCandidates.map(
       (candidate) => evaluateRecoveryCommand(candidate.command, candidate.args, candidate)
     );
     const blocked = evaluations.find((evaluation) => evaluation.verdict === "blocked");
-    if (blocked) return { ok: false, reason: blocked.reason };
-    return { ok: true, evaluations };
+    if (blocked) return { ok: false, kind: "blocked", reason: blocked.reason };
+    return { ok: true, candidates: preparedCandidates, evaluations };
   };
   const enqueueSequence = (pending, candidates) => {
     const message = sequenceBudgetError(pending.length + candidates.length);
     if (message) return { ok: false, kind: "budget", message };
     const preflight = preflightSequence(candidates);
-    if (!preflight.ok) return { ok: false, kind: "blocked", reason: preflight.reason };
-    candidates.forEach((candidate, index) => {
+    if (!preflight.ok) return preflight;
+    preflight.candidates.forEach((candidate, index) => {
       pending.push({ advice: candidate, evaluation: preflight.evaluations[index] });
     });
     return { ok: true };
@@ -62522,6 +62656,11 @@ async function runCase(config2, kase, ctx) {
     await runHooks(config2.afterEach, "afterEach");
     return finish(status);
   };
+  const setUnbound = (missing) => {
+    unboundPlaceholders = missing;
+    failureDetail = "Unbound placeholder(s) in recovery command: " + missing.join(", ") + ". Bind them in recovery.placeholders or set recovery.onUnboundPlaceholder: ignore.";
+    return "UNBOUND_PLACEHOLDER";
+  };
   const runAdviceQueue = async (pending) => {
     while (pending.length > 0) {
       if (recoverySteps.length + pending.length > maxHops) {
@@ -62529,7 +62668,15 @@ async function runCase(config2, kase, ctx) {
         return "RECOVERY_COMMAND_FAILED";
       }
       const entry = pending.shift();
-      const current = entry.advice;
+      let current = entry.advice;
+      if (!entry.evaluation) {
+        const prep = prepareAdvice(current);
+        if (!prep.ok) {
+          selectedAdvice = prep.candidate;
+          return setUnbound(prep.missing);
+        }
+        current = prep.candidate;
+      }
       selectedAdvice = current;
       graph.addNode("advice", "suggested: " + displayCommand(current.command, current.args));
       const outcome = await executeRecoveryCommand(
@@ -62569,6 +62716,9 @@ async function runCase(config2, kase, ctx) {
               failureDetail = enqueued.message;
               return "RECOVERY_COMMAND_FAILED";
             }
+            if (enqueued.kind === "unbound") {
+              return setUnbound(enqueued.missing);
+            }
             blockedReason = enqueued.reason;
             return "BLOCKED_RECOVERY";
           }
@@ -62606,6 +62756,9 @@ async function runCase(config2, kase, ctx) {
           if (enqueued.kind === "budget") {
             failureDetail = enqueued.message;
             return "RECOVERY_COMMAND_FAILED";
+          }
+          if (enqueued.kind === "unbound") {
+            return setUnbound(enqueued.missing);
           }
           blockedReason = enqueued.reason;
           return "BLOCKED_RECOVERY";
@@ -62709,6 +62862,9 @@ async function runCase(config2, kase, ctx) {
               failureDetail = enqueued.message;
               return finishWithTeardown("RECOVERY_COMMAND_FAILED");
             }
+            if (enqueued.kind === "unbound") {
+              return finishWithTeardown(setUnbound(enqueued.missing));
+            }
             blockedReason = enqueued.reason;
             return finishWithTeardown("BLOCKED_RECOVERY");
           }
@@ -62735,6 +62891,9 @@ async function runCase(config2, kase, ctx) {
       if (enqueued.kind === "budget") {
         failureDetail = enqueued.message;
         return finishWithTeardown("RECOVERY_COMMAND_FAILED");
+      }
+      if (enqueued.kind === "unbound") {
+        return finishWithTeardown(setUnbound(enqueued.missing));
       }
       blockedReason = enqueued.reason;
       return finishWithTeardown("BLOCKED_RECOVERY");
@@ -63094,6 +63253,9 @@ function failureBody(c3) {
     }
   }
   if (c3.failureDetail) parts.push("Detail: " + c3.failureDetail);
+  if (c3.unboundPlaceholders && c3.unboundPlaceholders.length > 0) {
+    parts.push("Unbound placeholders: " + c3.unboundPlaceholders.join(", "));
+  }
   if (c3.blockedReason) parts.push("Blocked: " + c3.blockedReason);
   if (c3.error) parts.push("Error: " + c3.error);
   for (const v of c3.verification.filter((vv) => !vv.ok)) parts.push("Verify: " + v.message);
@@ -63132,6 +63294,8 @@ function renderMarkdown(result) {
       const rationale = c3.decision?.ambiguity_reason ?? c3.decision?.evidence;
       const evidence = rationale ? " - " + rationale : "";
       recovery = c3.status + " after `" + chain + "`: " + candidates.join(", ") + extra + evidence;
+    } else if (c3.status === "UNBOUND_PLACEHOLDER" && c3.unboundPlaceholders && c3.unboundPlaceholders.length > 0) {
+      recovery = c3.status + " after `" + chain + "`: " + c3.unboundPlaceholders.join(", ");
     } else {
       recovery = c3.status + " after `" + chain + "`";
     }
@@ -63292,6 +63456,8 @@ function humanDetail(c3) {
     }
     case "BLOCKED_RECOVERY":
       return "BLOCKED RECOVERY COMMAND\n" + (c3.blockedReason ?? "Blocked by safety policy.");
+    case "UNBOUND_PLACEHOLDER":
+      return "UNBOUND PLACEHOLDER\n" + (c3.failureDetail ?? "Recovery command contains unbound placeholder(s).");
     case "RECOVERY_COMMAND_FAILED":
       return "The recovery command ran but failed.\n" + (c3.failureDetail ?? "");
     case "PARTIAL_RECOVERY":

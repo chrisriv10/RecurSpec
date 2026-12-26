@@ -51,6 +51,9 @@ function failureBody(c: CaseResult): string {
     }
   }
   if (c.failureDetail) parts.push("Detail: " + c.failureDetail);
+  if (c.unboundPlaceholders && c.unboundPlaceholders.length > 0) {
+    parts.push("Unbound placeholders: " + c.unboundPlaceholders.join(", "));
+  }
   if (c.blockedReason) parts.push("Blocked: " + c.blockedReason);
   if (c.error) parts.push("Error: " + c.error);
   for (const v of c.verification.filter((vv) => !vv.ok)) parts.push("Verify: " + v.message);

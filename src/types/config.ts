@@ -43,12 +43,16 @@ export interface FailureSpec {
 
 export interface ExtractSpec {
   mode?: "command" | "all";
+  pattern?: string;
+  group?: string;
 }
 
 export interface RecurSpec {
   source?: "output" | "structured" | "explicit";
   format?: "json" | "text";
   extract?: ExtractSpec;
+  placeholders?: Record<string, string>;
+  onUnboundPlaceholder?: "fail" | "ignore";
   steps?: StepSpec[];
   prefer?: Array<"stderr" | "stdout">;
   allowCommands?: string[];

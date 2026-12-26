@@ -744,6 +744,7 @@
                 ]
               },
               "extract": {
+                "description": "Recovery command extraction options.",
                 "type": "object",
                 "properties": {
                   "mode": {
@@ -752,8 +753,37 @@
                       "command",
                       "all"
                     ]
+                  },
+                  "pattern": {
+                    "description": "Custom deterministic regex pattern used to extract a single recovery command.",
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "group": {
+                    "description": "Named capture group inside recovery.extract.pattern containing the command.",
+                    "type": "string",
+                    "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
                   }
                 }
+              },
+              "placeholders": {
+                "description": "Explicit literal placeholder substitutions applied before safety checks (e.g. \"<branch>\": \"main\").",
+                "type": "object",
+                "propertyNames": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "onUnboundPlaceholder": {
+                "description": "Behavior when <token> or {token} placeholders remain unbound after substitution (default: fail).",
+                "type": "string",
+                "enum": [
+                  "fail",
+                  "ignore"
+                ]
               },
               "steps": {
                 "type": "array",

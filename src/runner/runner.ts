@@ -2,6 +2,7 @@ import { parseDuration } from "../config/duration.js";
 import { checkExitCode, checkStream } from "../assertions/output.js";
 import { deriveRecoveryPlan } from "../recovery/engine.js";
 import { extractFromStreams } from "../recovery/extractor.js";
+import { findUnboundInAdvice, substitutePlaceholders } from "../recovery/placeholders.js";
 import { rankCandidates, selectCandidate, buildDecision } from "../recovery/ranking.js";
 import { checkCommandSafety } from "../safety/command-check.js";
 import { resolveInWorkspace } from "../safety/paths.js";
@@ -99,6 +100,7 @@ export async function runCase(
   let failureMatched = false;
   let failureDetail: string | undefined;
   let blockedReason: string | undefined;
+  let unboundPlaceholders: string[] | undefined;
   let errorDetail: string | undefined;
 
   const finish = async (finalStatus: CaseStatus): Promise<CaseResult> => {
@@ -174,6 +176,7 @@ export async function runCase(
       selectedAdvice: selectedAdvice ? maskAdvice(selectedAdvice) : null,
       recoverySteps: recoverySteps.map(maskCmd),
       blockedReason: maskOpt(blockedReason),
+      ...(unboundPlaceholders !== undefined ? { unboundPlaceholders: unboundPlaceholders.map(maskText) } : {}),
       safetyEvaluations: safetyEvaluations.map((entry) => ({
         ...entry,
         command: maskText(entry.command),
@@ -425,10 +428,30 @@ export async function runCase(
     evaluation?: SafetyEvaluation;
   }
 
+  const placeholders = kase.recovery?.placeholders;
+  const onUnboundPlaceholder = kase.recovery?.onUnboundPlaceholder ?? "fail";
+
+  const prepareAdvice = (
+    candidate: ExtractedAdvice
+  ): { ok: true; candidate: ExtractedAdvice } | { ok: false; missing: string[]; candidate: ExtractedAdvice } => {
+    const sub = substitutePlaceholders(candidate.command, candidate.args, candidate.raw, placeholders);
+    const prepared: ExtractedAdvice = sub.substituted
+      ? { ...candidate, command: sub.command, args: sub.args, raw: sub.raw }
+      : candidate;
+    if (onUnboundPlaceholder !== "ignore") {
+      const missing = findUnboundInAdvice(prepared.command, prepared.args);
+      if (missing.length > 0) {
+        return { ok: false, missing, candidate: prepared };
+      }
+    }
+    return { ok: true, candidate: prepared };
+  };
+
   type EnqueueResult =
     | { ok: true }
     | { ok: false; kind: "budget"; message: string }
-    | { ok: false; kind: "blocked"; reason: string };
+    | { ok: false; kind: "blocked"; reason: string }
+    | { ok: false; kind: "unbound"; missing: string[] };
 
   const sequenceBudgetError = (required: number): string | undefined => {
     const remaining = maxHops - recoverySteps.length;
@@ -441,21 +464,30 @@ export async function runCase(
 
   const preflightSequence = (
     candidates: ExtractedAdvice[]
-  ): { ok: true; evaluations: SafetyEvaluation[] } | { ok: false; reason: string } => {
-    const evaluations = candidates.map((candidate) =>
+  ):
+    | { ok: true; candidates: ExtractedAdvice[]; evaluations: SafetyEvaluation[] }
+    | { ok: false; kind: "blocked"; reason: string }
+    | { ok: false; kind: "unbound"; missing: string[] } => {
+    const preparedCandidates: ExtractedAdvice[] = [];
+    for (const candidate of candidates) {
+      const prep = prepareAdvice(candidate);
+      if (!prep.ok) return { ok: false, kind: "unbound", missing: prep.missing };
+      preparedCandidates.push(prep.candidate);
+    }
+    const evaluations = preparedCandidates.map((candidate) =>
       evaluateRecoveryCommand(candidate.command, candidate.args, candidate)
     );
     const blocked = evaluations.find((evaluation) => evaluation.verdict === "blocked");
-    if (blocked) return { ok: false, reason: blocked.reason };
-    return { ok: true, evaluations };
+    if (blocked) return { ok: false, kind: "blocked", reason: blocked.reason };
+    return { ok: true, candidates: preparedCandidates, evaluations };
   };
 
   const enqueueSequence = (pending: QueuedStep[], candidates: ExtractedAdvice[]): EnqueueResult => {
     const message = sequenceBudgetError(pending.length + candidates.length);
     if (message) return { ok: false, kind: "budget", message };
     const preflight = preflightSequence(candidates);
-    if (!preflight.ok) return { ok: false, kind: "blocked", reason: preflight.reason };
-    candidates.forEach((candidate, index) => {
+    if (!preflight.ok) return preflight;
+    preflight.candidates.forEach((candidate, index) => {
       pending.push({ advice: candidate, evaluation: preflight.evaluations[index] });
     });
     return { ok: true };
@@ -486,6 +518,14 @@ export async function runCase(
     return finish(status);
   };
 
+  const setUnbound = (missing: string[]): CaseStatus => {
+    unboundPlaceholders = missing;
+    failureDetail =
+      "Unbound placeholder(s) in recovery command: " + missing.join(", ") +
+      ". Bind them in recovery.placeholders or set recovery.onUnboundPlaceholder: ignore.";
+    return "UNBOUND_PLACEHOLDER";
+  };
+
   const runAdviceQueue = async (pending: QueuedStep[]): Promise<CaseStatus | null> => {
     while (pending.length > 0) {
       // Every queued entry is required. If the queue cannot fit, refuse rather
@@ -497,7 +537,15 @@ export async function runCase(
         return "RECOVERY_COMMAND_FAILED";
       }
       const entry = pending.shift() as QueuedStep;
-      const current = entry.advice;
+      let current = entry.advice;
+      if (!entry.evaluation) {
+        const prep = prepareAdvice(current);
+        if (!prep.ok) {
+          selectedAdvice = prep.candidate;
+          return setUnbound(prep.missing);
+        }
+        current = prep.candidate;
+      }
       selectedAdvice = current;
       graph.addNode("advice", "suggested: " + displayCommand(current.command, current.args));
       const outcome = await executeRecoveryCommand(
@@ -541,6 +589,9 @@ export async function runCase(
               failureDetail = enqueued.message;
               return "RECOVERY_COMMAND_FAILED";
             }
+            if (enqueued.kind === "unbound") {
+              return setUnbound(enqueued.missing);
+            }
             blockedReason = enqueued.reason;
             return "BLOCKED_RECOVERY";
           }
@@ -583,6 +634,9 @@ export async function runCase(
           if (enqueued.kind === "budget") {
             failureDetail = enqueued.message;
             return "RECOVERY_COMMAND_FAILED";
+          }
+          if (enqueued.kind === "unbound") {
+            return setUnbound(enqueued.missing);
           }
           blockedReason = enqueued.reason;
           return "BLOCKED_RECOVERY";
@@ -693,6 +747,9 @@ export async function runCase(
               failureDetail = enqueued.message;
               return finishWithTeardown("RECOVERY_COMMAND_FAILED");
             }
+            if (enqueued.kind === "unbound") {
+              return finishWithTeardown(setUnbound(enqueued.missing));
+            }
             blockedReason = enqueued.reason;
             return finishWithTeardown("BLOCKED_RECOVERY");
           }
@@ -719,6 +776,9 @@ export async function runCase(
       if (enqueued.kind === "budget") {
         failureDetail = enqueued.message;
         return finishWithTeardown("RECOVERY_COMMAND_FAILED");
+      }
+      if (enqueued.kind === "unbound") {
+        return finishWithTeardown(setUnbound(enqueued.missing));
       }
       blockedReason = enqueued.reason;
       return finishWithTeardown("BLOCKED_RECOVERY");

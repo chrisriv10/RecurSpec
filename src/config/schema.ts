@@ -38,9 +38,45 @@ const recoverySchema = z.object({
   format: z.enum(["json", "text"]).optional(),
   extract: z
     .object({
-      mode: z.enum(["command", "all"]).optional()
+      mode: z.enum(["command", "all"]).optional(),
+      pattern: z
+        .string()
+        .min(1, "recovery.extract.pattern must be a non-empty regular expression.")
+        .refine((value) => {
+          try {
+            new RegExp(value);
+            return true;
+          } catch {
+            return false;
+          }
+        }, "recovery.extract.pattern must be a valid regular expression.")
+        .optional()
+        .describe("Custom deterministic regex pattern used to extract a single recovery command."),
+      group: z
+        .string()
+        .regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "recovery.extract.group must be a valid named capture group identifier.")
+        .optional()
+        .describe("Named capture group inside recovery.extract.pattern containing the command.")
     })
-    .optional(),
+    .superRefine((extract, ctx) => {
+      if (extract.group !== undefined && extract.pattern === undefined) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["group"],
+          message: "recovery.extract.group requires recovery.extract.pattern to be set."
+        });
+      }
+    })
+    .optional()
+    .describe("Recovery command extraction options."),
+  placeholders: z
+    .record(z.string().min(1), z.string())
+    .optional()
+    .describe("Explicit literal placeholder substitutions applied before safety checks (e.g. \"<branch>\": \"main\")."),
+  onUnboundPlaceholder: z
+    .enum(["fail", "ignore"])
+    .optional()
+    .describe("Behavior when <token> or {token} placeholders remain unbound after substitution (default: fail)."),
   steps: z.array(stepSchema).optional(),
   prefer: z.array(z.enum(["stderr", "stdout"])).optional(),
   allowCommands: z.array(z.string()).optional(),

@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { acmeArgs, runSingleCase } from "../helpers/acme.js";
+import { renderJson } from "../../src/reporting/json-reporter.js";
+import { renderJUnit } from "../../src/reporting/junit.js";
+import { renderMarkdown } from "../../src/reporting/markdown.js";
+import { buildRunResult } from "../../src/reporting/summary.js";
 import type { RecoveryCase } from "../../src/types/config.js";
 import type { CaseResult } from "../../src/types/result.js";
 
@@ -397,5 +401,119 @@ describe("required recovery sequence execution", () => {
     expect(result.status).toBe("BLOCKED_RECOVERY");
     expect(result.recoverySteps).toHaveLength(0);
     expect(result.blockedReason ?? "").toMatch(/sudo|dangerous|Blocked/i);
+  });
+});
+
+describe("recovery placeholders and custom deterministic extractors", () => {
+  it("substitutes bound <token> and explicit literal keys before safety checks", async () => {
+    const script =
+      'import fs from "node:fs";\n' +
+      'const mode = process.argv[2];\n' +
+      'if (mode === "original") {\n' +
+      '  if (fs.existsSync("fixed.txt") && fs.readFileSync("fixed.txt", "utf8") === "main:read") process.exit(0);\n' +
+      '  process.stderr.write("Fix: Run ' + BT + 'node fake.mjs fix <branch> SCOPES' + BT + '\\n");\n' +
+      "  process.exit(1);\n" +
+      "}\n" +
+      'if (mode === "fix") {\n' +
+      '  fs.writeFileSync("fixed.txt", process.argv[3] + ":" + process.argv[4]);\n' +
+      "  process.exit(0);\n" +
+      "}\n" +
+      "process.exit(2);\n";
+    const result = await fakeCase(script, {
+      name: "bound-placeholders",
+      recovery: {
+        source: "output",
+        placeholders: { "<branch>": "main", SCOPES: "read" }
+      }
+    });
+    expect(result.status).toBe("PASS");
+    expect(result.recoverySteps[0]?.args).toEqual(["fake.mjs", "fix", "main", "read"]);
+  });
+
+  it("aborts with UNBOUND_PLACEHOLDER without running when tokens remain unbound", async () => {
+    const script =
+      'process.stderr.write("Fix: Run ' + BT + 'node fake.mjs push <remote> <branch>' + BT + '\\n");\n' +
+      "process.exit(1);\n";
+    const result = await fakeCase(script, {
+      name: "unbound-default-fail",
+      recovery: { source: "output", placeholders: { "<branch>": "main" } }
+    });
+    expect(result.status).toBe("UNBOUND_PLACEHOLDER");
+    expect(result.unboundPlaceholders).toEqual(["<remote>"]);
+    expect(result.failureDetail ?? "").toContain("<remote>");
+    expect(result.recoverySteps).toHaveLength(0);
+  });
+
+  it("passes through unchanged when onUnboundPlaceholder is ignore", async () => {
+    const script =
+      'import fs from "node:fs";\n' +
+      'const mode = process.argv[2];\n' +
+      'if (mode === "original") {\n' +
+      '  if (fs.existsSync("seen.txt")) process.exit(0);\n' +
+      '  process.stderr.write("Fix: Run ' + BT + 'node fake.mjs record <raw>' + BT + '\\n");\n' +
+      "  process.exit(1);\n" +
+      "}\n" +
+      'if (mode === "record") {\n' +
+      '  fs.writeFileSync("seen.txt", process.argv[3]);\n' +
+      "  process.exit(0);\n" +
+      "}\n" +
+      "process.exit(2);\n";
+    const result = await fakeCase(script, {
+      name: "unbound-ignore",
+      recovery: { source: "output", onUnboundPlaceholder: "ignore" }
+    });
+    expect(result.status).toBe("PASS");
+    expect(result.recoverySteps[0]?.args).toEqual(["fake.mjs", "record", "<raw>"]);
+  });
+
+  it("aborts before step 1 when step 2 of a required sequence has an unbound placeholder", async () => {
+    const script =
+      'const mode = process.argv[2];\n' +
+      'if (mode === "original") {\n' +
+      '  process.stderr.write("Fix: Run ' + BT + 'node fake.mjs a' + BT + ' then ' + BT + 'node fake.mjs b <missing>' + BT + '\\n");\n' +
+      "  process.exit(1);\n" +
+      "}\n" +
+      "process.exit(0);\n";
+    const result = await fakeCase(script, {
+      name: "sequence-unbound-preflight",
+      recovery: { source: "output" }
+    });
+    expect(result.status).toBe("UNBOUND_PLACEHOLDER");
+    expect(result.unboundPlaceholders).toEqual(["<missing>"]);
+    expect(result.recoverySteps).toHaveLength(0);
+  });
+
+  it("supports custom deterministic regex extraction and redacts secret placeholder values", async () => {
+    const secretVal = "PLACEHOLDER_SECRET_8841";
+    const script =
+      'import fs from "node:fs";\n' +
+      'const mode = process.argv[2];\n' +
+      'if (mode === "original") {\n' +
+      '  if (fs.existsSync("authed.txt")) process.exit(0);\n' +
+      '  process.stderr.write("RECOVER_WITH=> node fake.mjs login <token>\\n");\n' +
+      "  process.exit(1);\n" +
+      "}\n" +
+      'if (mode === "login") {\n' +
+      '  fs.writeFileSync("authed.txt", process.argv[3]);\n' +
+      '  console.log("logged in with " + process.argv[3]);\n' +
+      "  process.exit(0);\n" +
+      "}\n" +
+      "process.exit(2);\n";
+    const result = await fakeCase(script, {
+      name: "custom-extract-secret-placeholder",
+      env: { LOGIN_TOKEN: secretVal },
+      secrets: ["LOGIN_TOKEN"],
+      recovery: {
+        source: "output",
+        extract: { pattern: "RECOVER_WITH=>\\s+(?<cmd>[^\\n]+)", group: "cmd" },
+        placeholders: { "<token>": secretVal }
+      }
+    });
+    expect(result.status).toBe("PASS");
+    const run = buildRunResult([result], []);
+    for (const rendered of [renderJson(run), renderJUnit(run), renderMarkdown(run)]) {
+      expect(rendered).not.toContain(secretVal);
+    }
+    expect(renderJson(run)).toContain("***");
   });
 });

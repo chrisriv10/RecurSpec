@@ -216,4 +216,52 @@ describe("backend safety boundary", () => {
     expect(networkWarning("deny", false)).toContain("advisory-only");
     expect(networkWarning("deny", true)).toBeNull();
   });
+
+  it("blocks hostile values injected via recovery.placeholders after substitution", async () => {
+    const payloads: Array<{ advice: string; placeholders: Record<string, string>; label: string; extractPattern?: string }> = [
+      { label: "chaining", advice: "acme push origin <branch>", placeholders: { "<branch>": "main && whoami" } },
+      { label: "substitution", advice: "acme push origin <branch>", placeholders: { "<branch>": "$(whoami)" } },
+      { label: "delete traversal", advice: "rm <target>", placeholders: { "<target>": "../outside" } },
+      { label: "dangerous command literal", advice: "SAFE_CMD deploy", placeholders: { SAFE_CMD: "sudo" } },
+      { label: "dangerous command custom extract", advice: "<cmd> deploy", placeholders: { "<cmd>": "sudo" }, extractPattern: "Run `([^`]+)`" }
+    ];
+
+    for (const tc of payloads) {
+      const executed: string[] = [];
+      const spyBackend: ExecutionBackend = {
+        name: "local",
+        enforcesNetworkIsolation: false,
+        includeHostEnv: true,
+        runStep: async (step) => {
+          executed.push(step.command);
+          return {
+            command: step.command,
+            args: step.args ?? [],
+            exitCode: 2,
+            stdout: "",
+            stderr: "Run `" + tc.advice + "`.",
+            durationMs: 1,
+            timedOut: false,
+            cwd: process.cwd()
+          };
+        }
+      };
+      const kase = {
+        name: "hostile-placeholder-" + tc.label.replace(/\s+/g, "-"),
+        run: { command: "acme", args: ["deploy"] },
+        failure: { exitCode: "nonzero" as const },
+        recovery: {
+          source: "output" as const,
+          placeholders: tc.placeholders,
+          ...(tc.extractPattern ? { extract: { pattern: tc.extractPattern } } : {})
+        }
+      };
+      const result = await runCase({ version: 1, cases: [kase] }, kase, {
+        configDir: process.cwd(),
+        backend: spyBackend
+      });
+      expect(result.status, tc.label).toBe("BLOCKED_RECOVERY");
+      expect(executed, tc.label).toEqual(["acme"]);
+    }
+  });
 });

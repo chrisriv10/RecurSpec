@@ -1,4 +1,5 @@
 import { extractFromStreams } from "./extractor.js";
+import { extractWithCustomPattern } from "./placeholders.js";
 import { rankCandidates, selectCandidate } from "./ranking.js";
 import type { RecoveryCase } from "../types/config.js";
 import type { ExecutedCommand, ExtractedAdvice } from "../types/result.js";
@@ -51,9 +52,14 @@ export function deriveRecoveryPlan(
     return { kind: "none", all: [] };
   }
 
-  const extracted = extractFromStreams(failure.stdout, failure.stderr, {
-    mode: recovery.extract?.mode ?? "command"
-  });
+  const extracted = recovery.extract?.pattern
+    ? extractWithCustomPattern(failure.stdout, failure.stderr, {
+        pattern: recovery.extract.pattern,
+        group: recovery.extract.group
+      })
+    : extractFromStreams(failure.stdout, failure.stderr, {
+        mode: recovery.extract?.mode ?? "command"
+      });
   const ranked = rankCandidates(extracted, {
     prefer: recovery.prefer ?? ["stderr", "stdout"],
     originalCommand: options.originalCommand

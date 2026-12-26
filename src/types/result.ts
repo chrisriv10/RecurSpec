@@ -8,6 +8,7 @@ export type CaseStatus =
   | "NO_RECOVERY_ADVICE"
   | "AMBIGUOUS_RECOVERY"
   | "BLOCKED_RECOVERY"
+  | "UNBOUND_PLACEHOLDER"
   | "RECOVERY_COMMAND_FAILED"
   | "PARTIAL_RECOVERY"
   | "RECOVERY_DEAD_END"
@@ -104,6 +105,7 @@ export interface CaseResult {
   decision?: RecoveryDecision;
   recoverySteps: ExecutedCommand[];
   blockedReason?: string;
+  unboundPlaceholders?: string[];
   safetyEvaluations: SafetyEvaluation[];
   verification: VerificationDetail[];
   verifyOk: boolean;
