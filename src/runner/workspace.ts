@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import fg from "fast-glob";
-import { isDangerousWorkspacePath, resolveInWorkspace } from "../safety/paths.js";
+import { isDangerousWorkspacePath, resolveInWorkspaceReal } from "../safety/paths.js";
 import type { MutateSpec, WorkspaceSpec } from "../types/config.js";
 
 export interface PreparedWorkspace {
@@ -38,12 +38,12 @@ export async function applyWorkspaceSpec(
   if (spec.root) {
     assertSafeTarget(spec.root, "workspace root");
   }
-  const root = spec.root ? resolveInWorkspace(workspaceDir, spec.root) : workspaceDir;
+  const root = spec.root ? await resolveInWorkspaceReal(workspaceDir, spec.root) : workspaceDir;
   await mkdir(root, { recursive: true });
 
   for (const dir of spec.mkdir ?? []) {
     assertSafeTarget(dir, "mkdir");
-    await mkdir(resolveInWorkspace(root, dir), { recursive: true });
+    await mkdir(await resolveInWorkspaceReal(root, dir), { recursive: true });
   }
 
   for (const pattern of spec.copy ?? []) {
@@ -52,7 +52,7 @@ export async function applyWorkspaceSpec(
     if (matches.length === 0) continue;
     for (const rel of matches) {
       const src = path.join(projectDir, rel);
-      const dest = resolveInWorkspace(root, rel);
+      const dest = await resolveInWorkspaceReal(root, rel);
       const st = await stat(src);
       if (st.isDirectory()) {
         await mkdir(dest, { recursive: true });
@@ -65,14 +65,14 @@ export async function applyWorkspaceSpec(
 
   for (const [rel, content] of Object.entries(spec.write ?? {})) {
     assertSafeTarget(rel, "write");
-    const dest = resolveInWorkspace(root, rel);
+    const dest = await resolveInWorkspaceReal(root, rel);
     await mkdir(path.dirname(dest), { recursive: true });
     await writeFile(dest, content, "utf8");
   }
 
   for (const rel of spec.remove ?? []) {
     assertSafeTarget(rel, "remove");
-    const target = resolveInWorkspace(root, rel);
+    const target = await resolveInWorkspaceReal(root, rel);
     if (existsSync(target)) {
       await rm(target, { recursive: true, force: true });
     }
@@ -89,7 +89,7 @@ export async function applyMutations(
 
   for (const rel of mutate.delete ?? []) {
     assertSafeTarget(rel, "mutation delete");
-    const target = resolveInWorkspace(workspaceDir, rel);
+    const target = await resolveInWorkspaceReal(workspaceDir, rel);
     if (existsSync(target)) await rm(target, { recursive: true, force: true });
   }
   for (const name of mutate.envRemove ?? []) {
@@ -100,25 +100,25 @@ export async function applyMutations(
   }
   for (const rel of mutate.emptyFile ?? []) {
     assertSafeTarget(rel, "mutation emptyFile");
-    const target = resolveInWorkspace(workspaceDir, rel);
+    const target = await resolveInWorkspaceReal(workspaceDir, rel);
     await mkdir(path.dirname(target), { recursive: true });
     await writeFile(target, "", "utf8");
   }
   for (const rel of mutate.invalidJson ?? []) {
     assertSafeTarget(rel, "mutation invalidJson");
-    const target = resolveInWorkspace(workspaceDir, rel);
+    const target = await resolveInWorkspaceReal(workspaceDir, rel);
     await mkdir(path.dirname(target), { recursive: true });
     await writeFile(target, "{ this is not valid json,,,", "utf8");
   }
   for (const rel of mutate.invalidYaml ?? []) {
     assertSafeTarget(rel, "mutation invalidYaml");
-    const target = resolveInWorkspace(workspaceDir, rel);
+    const target = await resolveInWorkspaceReal(workspaceDir, rel);
     await mkdir(path.dirname(target), { recursive: true });
     await writeFile(target, ":\t- [unclosed\n  bad: { indent", "utf8");
   }
   for (const rel of mutate.readOnly ?? []) {
     assertSafeTarget(rel, "mutation readOnly");
-    const target = resolveInWorkspace(workspaceDir, rel);
+    const target = await resolveInWorkspaceReal(workspaceDir, rel);
     if (existsSync(target)) {
       try {
         await chmod(target, 0o444);
@@ -130,11 +130,11 @@ export async function applyMutations(
   }
   for (const dir of mutate.createDirs ?? []) {
     assertSafeTarget(dir, "mutation createDirs");
-    await mkdir(resolveInWorkspace(workspaceDir, dir), { recursive: true });
+    await mkdir(await resolveInWorkspaceReal(workspaceDir, dir), { recursive: true });
   }
   for (const [rel, content] of Object.entries(mutate.write ?? {})) {
     assertSafeTarget(rel, "mutation write");
-    const target = resolveInWorkspace(workspaceDir, rel);
+    const target = await resolveInWorkspaceReal(workspaceDir, rel);
     await mkdir(path.dirname(target), { recursive: true });
     await writeFile(target, content, "utf8");
   }

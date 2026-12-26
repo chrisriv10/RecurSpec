@@ -30806,13 +30806,13 @@ var require_async = __commonJS({
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.read = void 0;
     function read(path20, settings, callback) {
-      settings.fs.lstat(path20, (lstatError, lstat2) => {
+      settings.fs.lstat(path20, (lstatError, lstat3) => {
         if (lstatError !== null) {
           callFailureCallback(callback, lstatError);
           return;
         }
-        if (!lstat2.isSymbolicLink() || !settings.followSymbolicLink) {
-          callSuccessCallback(callback, lstat2);
+        if (!lstat3.isSymbolicLink() || !settings.followSymbolicLink) {
+          callSuccessCallback(callback, lstat3);
           return;
         }
         settings.fs.stat(path20, (statError, stat3) => {
@@ -30821,7 +30821,7 @@ var require_async = __commonJS({
               callFailureCallback(callback, statError);
               return;
             }
-            callSuccessCallback(callback, lstat2);
+            callSuccessCallback(callback, lstat3);
             return;
           }
           if (settings.markSymbolicLink) {
@@ -30848,9 +30848,9 @@ var require_sync = __commonJS({
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.read = void 0;
     function read(path20, settings) {
-      const lstat2 = settings.fs.lstatSync(path20);
-      if (!lstat2.isSymbolicLink() || !settings.followSymbolicLink) {
-        return lstat2;
+      const lstat3 = settings.fs.lstatSync(path20);
+      if (!lstat3.isSymbolicLink() || !settings.followSymbolicLink) {
+        return lstat3;
       }
       try {
         const stat3 = settings.fs.statSync(path20);
@@ -30860,7 +30860,7 @@ var require_sync = __commonJS({
         return stat3;
       } catch (error63) {
         if (!settings.throwErrorOnBrokenSymbolicLink) {
-          return lstat2;
+          return lstat3;
         }
         throw error63;
       }
@@ -30932,11 +30932,11 @@ var require_out = __commonJS({
       async.read(path20, getSettings(optionsOrSettingsOrCallback), callback);
     }
     exports2.stat = stat3;
-    function statSync2(path20, optionsOrSettings) {
+    function statSync3(path20, optionsOrSettings) {
       const settings = getSettings(optionsOrSettings);
       return sync.read(path20, settings);
     }
-    exports2.statSync = statSync2;
+    exports2.statSync = statSync3;
     function getSettings(settingsOrOptions = {}) {
       if (settingsOrOptions instanceof settings_1.default) {
         return settingsOrOptions;
@@ -62137,7 +62137,7 @@ var {
 
 // src/runner/container-backend.ts
 var import_node_crypto = require("node:crypto");
-var import_promises13 = require("node:fs/promises");
+var import_promises14 = require("node:fs/promises");
 var import_node_path9 = __toESM(require("node:path"), 1);
 
 // src/config/duration.ts
@@ -62166,6 +62166,7 @@ function parseDuration(input2) {
 }
 
 // src/safety/paths.ts
+var import_promises13 = require("node:fs/promises");
 var import_node_path7 = __toESM(require("node:path"), 1);
 function isDangerousWorkspacePath(p) {
   const normalized = p.replace(/\\/g, "/");
@@ -62199,25 +62200,79 @@ function resolveInWorkspace(workspaceDir, target) {
   }
   return resolved;
 }
+var MAX_SYMLINK_DEPTH = 16;
+async function resolveInWorkspaceReal(workspaceDir, target, depth = 0) {
+  if (depth > MAX_SYMLINK_DEPTH) {
+    throw new Error("Refusing to follow path with too many symlink levels: " + target);
+  }
+  const resolved = resolveInWorkspace(workspaceDir, target);
+  const realRoot = await (0, import_promises13.realpath)(workspaceDir);
+  let current = resolved;
+  const suffix = [];
+  for (; ; ) {
+    try {
+      const lst = await (0, import_promises13.lstat)(current);
+      if (lst.isSymbolicLink()) {
+        try {
+          const realTarget = await (0, import_promises13.realpath)(current);
+          if (!isPathInside(realRoot, realTarget)) {
+            throw new Error("Refusing to touch path outside the workspace: " + target);
+          }
+          if (suffix.length > 0) {
+            await resolveInWorkspaceReal(realRoot, import_node_path7.default.join(realTarget, ...suffix), depth + 1);
+          }
+          return resolved;
+        } catch (err) {
+          const code = err.code;
+          if (code !== "ENOENT" && code !== "ENOTDIR") throw err;
+          const linkTarget = await (0, import_promises13.readlink)(current);
+          const nextPath = import_node_path7.default.resolve(import_node_path7.default.dirname(current), linkTarget, ...suffix);
+          if (!isPathInside(workspaceDir, nextPath) && !isPathInside(realRoot, nextPath)) {
+            throw new Error("Refusing to touch path outside the workspace: " + target);
+          }
+          await resolveInWorkspaceReal(realRoot, nextPath, depth + 1);
+          return resolved;
+        }
+      }
+      const realCurrent = await (0, import_promises13.realpath)(current);
+      if (!isPathInside(realRoot, realCurrent)) {
+        throw new Error("Refusing to touch path outside the workspace: " + target);
+      }
+      return resolved;
+    } catch (err) {
+      const code = err.code;
+      if (code !== "ENOENT" && code !== "ENOTDIR") throw err;
+      const parent = import_node_path7.default.dirname(current);
+      if (parent === current) {
+        throw new Error("Refusing to touch path outside the workspace: " + target);
+      }
+      suffix.unshift(import_node_path7.default.basename(current));
+      current = parent;
+    }
+  }
+}
 
 // src/runner/resolve-exe.ts
 var import_node_fs7 = require("node:fs");
 var import_node_path8 = __toESM(require("node:path"), 1);
 function isExecutableFile(p) {
   try {
+    if (!(0, import_node_fs7.statSync)(p).isFile()) return false;
     (0, import_node_fs7.accessSync)(p, import_node_fs7.constants.X_OK);
     return true;
   } catch {
     return false;
   }
 }
-function resolveExecutable(command, env) {
+function resolveExecutable(command, env, cwd) {
   const trimmed = command.trim();
   if (trimmed.length === 0) return null;
   if (trimmed.includes("/") || trimmed.includes("\\")) {
-    const candidates = [trimmed];
+    const baseDir = cwd ?? process.cwd();
+    const resolved = import_node_path8.default.isAbsolute(trimmed) ? trimmed : import_node_path8.default.resolve(baseDir, trimmed);
+    const candidates = [resolved];
     if (process.platform === "win32") {
-      candidates.push(trimmed + ".exe", trimmed + ".cmd", trimmed + ".bat");
+      candidates.push(resolved + ".exe", resolved + ".cmd", resolved + ".bat");
     }
     for (const c3 of candidates) {
       if (isExecutableFile(c3)) return c3;
@@ -62358,7 +62413,7 @@ var ContainerBackend = class {
     this.limits = options.limits;
     this.exec = options.exec ?? defaultExec;
     this.findExecutable = options.findExecutable ?? resolveExecutable;
-    this.resolveRealPath = options.resolveRealPath ?? ((target) => (0, import_promises13.realpath)(target));
+    this.resolveRealPath = options.resolveRealPath ?? ((target) => (0, import_promises14.realpath)(target));
     this.cleanupTimeoutMs = options.cleanupTimeoutMs ?? 5e3;
     this.nameGenerator = options.nameGenerator ?? defaultContainerName;
   }
@@ -62534,8 +62589,8 @@ var ContainerBackend = class {
 };
 
 // src/runner/process.ts
+var import_node_child_process6 = require("node:child_process");
 var import_node_path10 = __toESM(require("node:path"), 1);
-var import_promises14 = require("node:fs/promises");
 var INTERACTIVE_HINTS = [
   /password\s*:/i,
   /enter\s+passphrase/i,
@@ -62547,24 +62602,35 @@ var INTERACTIVE_HINTS = [
 function looksInteractive(output2) {
   return INTERACTIVE_HINTS.some((re) => re.test(output2));
 }
-function isOutside(root, target) {
-  return !isPathInside(root, target);
-}
 async function resolveStepCwd(stepCwd, baseCwd) {
   if (!stepCwd) return baseCwd;
   if (import_node_path10.default.isAbsolute(stepCwd)) return stepCwd;
-  const resolved = resolveInWorkspace(baseCwd, stepCwd);
+  return resolveInWorkspaceReal(baseCwd, stepCwd);
+}
+function sendPosixGroupSignal(pid, signal) {
   try {
-    const realRoot = await (0, import_promises14.realpath)(baseCwd);
-    const realTarget = await (0, import_promises14.realpath)(resolved);
-    if (isOutside(realRoot, realTarget)) {
-      throw new Error("Refusing to use a cwd outside the workspace: " + stepCwd);
+    process.kill(-pid, signal);
+  } catch {
+    try {
+      process.kill(pid, signal);
+    } catch {
     }
-  } catch (err) {
-    const code = err.code;
-    if (code !== "ENOENT" && code !== "ENOTDIR") throw err;
   }
-  return resolved;
+}
+async function killProcessTree(pid) {
+  if (pid === void 0) return;
+  if (process.platform === "win32") {
+    await new Promise((resolve2) => {
+      (0, import_node_child_process6.execFile)(
+        "taskkill",
+        ["/pid", String(pid), "/T", "/F"],
+        { windowsHide: true, timeout: 5e3 },
+        () => resolve2()
+      );
+    });
+    return;
+  }
+  sendPosixGroupSignal(pid, "SIGTERM");
 }
 async function runStep(step, options) {
   const args = step.args ?? [];
@@ -62572,14 +62638,15 @@ async function runStep(step, options) {
   const cwd = await resolveStepCwd(step.cwd, options.cwd);
   const started = Date.now();
   const stdinInput = options.closeStdin ? void 0 : step.stdin ? step.stdin.join("\n") + "\n" : options.stdinLines ? options.stdinLines.join("\n") + "\n" : void 0;
+  const isPosix = process.platform !== "win32";
   const execaOptions = {
     cwd,
+    // Do not merge parent process.env implicitly; callers construct the exact
+    // allowlisted environment via buildCaseEnv (or pass explicit env).
+    extendEnv: false,
     env: { ...options.env ?? {}, ...step.env ?? {} },
-    timeout: timeoutMs,
-    // SIGTERM first so children can clean up, then SIGKILL so a hung
-    // process can never outlive its timeout.
-    killSignal: "SIGTERM",
-    forceKillAfterDelay: 5e3,
+    // Own process group on POSIX so timeout kills descendant processes too.
+    detached: isPosix,
     // 100 MiB cap: large diagnostics must not exhaust memory or deadlock.
     maxBuffer: 100 * 1024 * 1024,
     reject: false,
@@ -62587,21 +62654,39 @@ async function runStep(step, options) {
     ...options.closeStdin ? { stdio: ["ignore", "pipe", "pipe"] } : { input: stdinInput },
     shell: options.shell === true ? true : void 0
   };
+  const subprocess = execa(step.command, args, execaOptions);
+  let timedOut = false;
+  let killPromise;
+  let forceKillTimer;
+  const timeoutTimer = Number.isFinite(timeoutMs) && timeoutMs > 0 ? setTimeout(() => {
+    timedOut = true;
+    const pid = subprocess.pid;
+    killPromise = killProcessTree(pid);
+    if (isPosix && pid !== void 0) {
+      forceKillTimer = setTimeout(() => sendPosixGroupSignal(pid, "SIGKILL"), 500);
+      forceKillTimer.unref?.();
+    }
+  }, timeoutMs) : void 0;
   try {
-    const result = await execa(step.command, args, execaOptions);
+    const result = await subprocess;
+    if (killPromise) await killPromise;
+    if (timedOut && isPosix && subprocess.pid !== void 0) {
+      sendPosixGroupSignal(subprocess.pid, "SIGKILL");
+    }
     return {
       command: step.command,
       args,
-      exitCode: result.exitCode ?? null,
+      exitCode: timedOut ? null : result.exitCode ?? null,
       stdout: typeof result.stdout === "string" ? result.stdout : String(result.stdout ?? ""),
       stderr: typeof result.stderr === "string" ? result.stderr : String(result.stderr ?? ""),
       durationMs: Date.now() - started,
-      timedOut: result.timedOut === true,
+      timedOut,
       cwd
     };
   } catch (err) {
-    const anyErr = err;
-    if (anyErr.timedOut) {
+    if (killPromise) await killPromise;
+    if (timedOut) {
+      const anyErr = err;
       return {
         command: step.command,
         args,
@@ -62614,6 +62699,9 @@ async function runStep(step, options) {
       };
     }
     throw err;
+  } finally {
+    if (timeoutTimer) clearTimeout(timeoutTimer);
+    if (forceKillTimer) clearTimeout(forceKillTimer);
   }
 }
 
@@ -62622,8 +62710,8 @@ var LocalBackend = class {
   name = "local";
   enforcesNetworkIsolation = false;
   includeHostEnv = true;
-  checkExecutable(command, env) {
-    return resolveExecutable(command, env);
+  checkExecutable(command, env, cwd) {
+    return resolveExecutable(command, env, cwd);
   }
   runStep(step, options) {
     return runStep(step, options);
@@ -64198,6 +64286,7 @@ var RecoveryGraph = class {
 
 // src/runner/env.ts
 var ALWAYS_PASSTHROUGH = ["PATH"];
+var POSIX_PASSTHROUGH = ["HOME", "TMPDIR"];
 var WINDOWS_PASSTHROUGH = ["SystemRoot", "WINDIR", "TEMP", "TMP", "PATHEXT", "COMSPEC"];
 function buildCaseEnv(config2, kase, parent = process.env, options = {}) {
   const includeHostVars = options.includeHostVars ?? true;
@@ -64207,11 +64296,10 @@ function buildCaseEnv(config2, kase, parent = process.env, options = {}) {
       const value = parent[name];
       if (value !== void 0) env[name] = value;
     }
-    if (process.platform === "win32") {
-      for (const name of WINDOWS_PASSTHROUGH) {
-        const value = parent[name];
-        if (value !== void 0 && env[name] === void 0) env[name] = value;
-      }
+    const osVars = process.platform === "win32" ? WINDOWS_PASSTHROUGH : POSIX_PASSTHROUGH;
+    for (const name of osVars) {
+      const value = parent[name];
+      if (value !== void 0 && env[name] === void 0) env[name] = value;
     }
   }
   Object.assign(env, config2.defaults?.env ?? {});
@@ -64249,11 +64337,11 @@ async function applyWorkspaceSpec(workspaceDir, projectDir, spec) {
   if (spec.root) {
     assertSafeTarget(spec.root, "workspace root");
   }
-  const root = spec.root ? resolveInWorkspace(workspaceDir, spec.root) : workspaceDir;
+  const root = spec.root ? await resolveInWorkspaceReal(workspaceDir, spec.root) : workspaceDir;
   await (0, import_promises15.mkdir)(root, { recursive: true });
   for (const dir of spec.mkdir ?? []) {
     assertSafeTarget(dir, "mkdir");
-    await (0, import_promises15.mkdir)(resolveInWorkspace(root, dir), { recursive: true });
+    await (0, import_promises15.mkdir)(await resolveInWorkspaceReal(root, dir), { recursive: true });
   }
   for (const pattern of spec.copy ?? []) {
     assertSafeTarget(pattern, "copy");
@@ -64261,7 +64349,7 @@ async function applyWorkspaceSpec(workspaceDir, projectDir, spec) {
     if (matches.length === 0) continue;
     for (const rel of matches) {
       const src = import_node_path11.default.join(projectDir, rel);
-      const dest = resolveInWorkspace(root, rel);
+      const dest = await resolveInWorkspaceReal(root, rel);
       const st = await (0, import_promises15.stat)(src);
       if (st.isDirectory()) {
         await (0, import_promises15.mkdir)(dest, { recursive: true });
@@ -64273,13 +64361,13 @@ async function applyWorkspaceSpec(workspaceDir, projectDir, spec) {
   }
   for (const [rel, content] of Object.entries(spec.write ?? {})) {
     assertSafeTarget(rel, "write");
-    const dest = resolveInWorkspace(root, rel);
+    const dest = await resolveInWorkspaceReal(root, rel);
     await (0, import_promises15.mkdir)(import_node_path11.default.dirname(dest), { recursive: true });
     await (0, import_promises15.writeFile)(dest, content, "utf8");
   }
   for (const rel of spec.remove ?? []) {
     assertSafeTarget(rel, "remove");
-    const target = resolveInWorkspace(root, rel);
+    const target = await resolveInWorkspaceReal(root, rel);
     if ((0, import_node_fs8.existsSync)(target)) {
       await (0, import_promises15.rm)(target, { recursive: true, force: true });
     }
@@ -64290,7 +64378,7 @@ async function applyMutations(workspaceDir, mutate, env) {
   if (!mutate) return { env: nextEnv };
   for (const rel of mutate.delete ?? []) {
     assertSafeTarget(rel, "mutation delete");
-    const target = resolveInWorkspace(workspaceDir, rel);
+    const target = await resolveInWorkspaceReal(workspaceDir, rel);
     if ((0, import_node_fs8.existsSync)(target)) await (0, import_promises15.rm)(target, { recursive: true, force: true });
   }
   for (const name of mutate.envRemove ?? []) {
@@ -64301,25 +64389,25 @@ async function applyMutations(workspaceDir, mutate, env) {
   }
   for (const rel of mutate.emptyFile ?? []) {
     assertSafeTarget(rel, "mutation emptyFile");
-    const target = resolveInWorkspace(workspaceDir, rel);
+    const target = await resolveInWorkspaceReal(workspaceDir, rel);
     await (0, import_promises15.mkdir)(import_node_path11.default.dirname(target), { recursive: true });
     await (0, import_promises15.writeFile)(target, "", "utf8");
   }
   for (const rel of mutate.invalidJson ?? []) {
     assertSafeTarget(rel, "mutation invalidJson");
-    const target = resolveInWorkspace(workspaceDir, rel);
+    const target = await resolveInWorkspaceReal(workspaceDir, rel);
     await (0, import_promises15.mkdir)(import_node_path11.default.dirname(target), { recursive: true });
     await (0, import_promises15.writeFile)(target, "{ this is not valid json,,,", "utf8");
   }
   for (const rel of mutate.invalidYaml ?? []) {
     assertSafeTarget(rel, "mutation invalidYaml");
-    const target = resolveInWorkspace(workspaceDir, rel);
+    const target = await resolveInWorkspaceReal(workspaceDir, rel);
     await (0, import_promises15.mkdir)(import_node_path11.default.dirname(target), { recursive: true });
     await (0, import_promises15.writeFile)(target, ":	- [unclosed\n  bad: { indent", "utf8");
   }
   for (const rel of mutate.readOnly ?? []) {
     assertSafeTarget(rel, "mutation readOnly");
-    const target = resolveInWorkspace(workspaceDir, rel);
+    const target = await resolveInWorkspaceReal(workspaceDir, rel);
     if ((0, import_node_fs8.existsSync)(target)) {
       try {
         await (0, import_promises15.chmod)(target, 292);
@@ -64331,11 +64419,11 @@ async function applyMutations(workspaceDir, mutate, env) {
   }
   for (const dir of mutate.createDirs ?? []) {
     assertSafeTarget(dir, "mutation createDirs");
-    await (0, import_promises15.mkdir)(resolveInWorkspace(workspaceDir, dir), { recursive: true });
+    await (0, import_promises15.mkdir)(await resolveInWorkspaceReal(workspaceDir, dir), { recursive: true });
   }
   for (const [rel, content] of Object.entries(mutate.write ?? {})) {
     assertSafeTarget(rel, "mutation write");
-    const target = resolveInWorkspace(workspaceDir, rel);
+    const target = await resolveInWorkspaceReal(workspaceDir, rel);
     await (0, import_promises15.mkdir)(import_node_path11.default.dirname(target), { recursive: true });
     await (0, import_promises15.writeFile)(target, content, "utf8");
   }
@@ -64359,7 +64447,7 @@ async function checkFiles(workspaceDir, files) {
   for (const rel of files.exists ?? []) {
     let resolved;
     try {
-      resolved = resolveInWorkspace(workspaceDir, rel);
+      resolved = await resolveInWorkspaceReal(workspaceDir, rel);
     } catch (err) {
       details.push({ ok: false, kind: "files.exists", message: String(err.message) });
       continue;
@@ -64374,7 +64462,7 @@ async function checkFiles(workspaceDir, files) {
   for (const rel of files.notExists ?? []) {
     let resolved;
     try {
-      resolved = resolveInWorkspace(workspaceDir, rel);
+      resolved = await resolveInWorkspaceReal(workspaceDir, rel);
     } catch (err) {
       details.push({ ok: false, kind: "files.notExists", message: String(err.message) });
       continue;
@@ -64409,7 +64497,7 @@ async function checkJsonAssertions(workspaceDir, json2) {
   for (const assertion of list) {
     let resolved;
     try {
-      resolved = resolveInWorkspace(workspaceDir, assertion.path);
+      resolved = await resolveInWorkspaceReal(workspaceDir, assertion.path);
     } catch (err) {
       details.push({ ok: false, kind: "json", message: String(err.message) });
       continue;
@@ -64777,7 +64865,7 @@ async function runCase(config2, kase, ctx) {
       return finish("INTERNAL_ERROR");
     }
   }
-  if (!safety.shell && backend.checkExecutable && backend.checkExecutable(kase.run.command, caseEnv) === null) {
+  if (!safety.shell && backend.checkExecutable && backend.checkExecutable(kase.run.command, caseEnv, caseCwd) === null) {
     errorDetail = "Could not execute the original command: " + JSON.stringify(kase.run.command) + " was not found on PATH. Install the tool under test or fix the case run.command.";
     await runHooks(kase.teardown, "teardown");
     await runHooks(config2.afterEach, "afterEach");

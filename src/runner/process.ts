@@ -1,8 +1,8 @@
 import { execa, type Options as ExecaOptions } from "execa";
+import { execFile } from "node:child_process";
 import path from "node:path";
-import { realpath } from "node:fs/promises";
 import { parseDuration } from "../config/duration.js";
-import { isPathInside, resolveInWorkspace } from "../safety/paths.js";
+import { resolveInWorkspaceReal } from "../safety/paths.js";
 import type { ExecutedCommand } from "../types/result.js";
 import type { StepSpec } from "../types/config.js";
 
@@ -28,30 +28,41 @@ export function looksInteractive(output: string): boolean {
   return INTERACTIVE_HINTS.some((re) => re.test(output));
 }
 
-function isOutside(root: string, target: string): boolean {
-  return !isPathInside(root, target);
-}
-
 async function resolveStepCwd(stepCwd: string | undefined, baseCwd: string): Promise<string> {
   if (!stepCwd) return baseCwd;
   // Absolute paths keep their explicitly documented meaning. Relative paths
-  // are contained by the case base cwd so `..` cannot escape the isolated
-  // workspace.
+  // are contained by the case base cwd (lexically and after realpath lookup)
+  // so `..` and symlinks/junctions cannot escape the isolated workspace.
   if (path.isAbsolute(stepCwd)) return stepCwd;
-  const resolved = resolveInWorkspace(baseCwd, stepCwd);
-  // A lexical check is not enough when a directory inside the workspace is a
-  // symlink/junction to somewhere else. Compare real paths when both exist.
+  return resolveInWorkspaceReal(baseCwd, stepCwd);
+}
+
+function sendPosixGroupSignal(pid: number, signal: NodeJS.Signals): void {
   try {
-    const realRoot = await realpath(baseCwd);
-    const realTarget = await realpath(resolved);
-    if (isOutside(realRoot, realTarget)) {
-      throw new Error("Refusing to use a cwd outside the workspace: " + stepCwd);
+    process.kill(-pid, signal);
+  } catch {
+    try {
+      process.kill(pid, signal);
+    } catch {
+      // Process or group already exited.
     }
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code;
-    if (code !== "ENOENT" && code !== "ENOTDIR") throw err;
   }
-  return resolved;
+}
+
+async function killProcessTree(pid: number | undefined): Promise<void> {
+  if (pid === undefined) return;
+  if (process.platform === "win32") {
+    await new Promise<void>((resolve) => {
+      execFile(
+        "taskkill",
+        ["/pid", String(pid), "/T", "/F"],
+        { windowsHide: true, timeout: 5000 },
+        () => resolve()
+      );
+    });
+    return;
+  }
+  sendPosixGroupSignal(pid, "SIGTERM");
 }
 
 export async function runStep(step: StepSpec, options: RunStepOptions): Promise<ExecutedCommand> {
@@ -69,14 +80,15 @@ export async function runStep(step: StepSpec, options: RunStepOptions): Promise<
         ? options.stdinLines.join("\n") + "\n"
         : undefined;
 
+  const isPosix = process.platform !== "win32";
   const execaOptions: ExecaOptions = {
     cwd,
+    // Do not merge parent process.env implicitly; callers construct the exact
+    // allowlisted environment via buildCaseEnv (or pass explicit env).
+    extendEnv: false,
     env: { ...(options.env ?? {}), ...(step.env ?? {}) } as Record<string, string>,
-    timeout: timeoutMs,
-    // SIGTERM first so children can clean up, then SIGKILL so a hung
-    // process can never outlive its timeout.
-    killSignal: "SIGTERM",
-    forceKillAfterDelay: 5000,
+    // Own process group on POSIX so timeout kills descendant processes too.
+    detached: isPosix,
     // 100 MiB cap: large diagnostics must not exhaust memory or deadlock.
     maxBuffer: 100 * 1024 * 1024,
     reject: false,
@@ -85,21 +97,44 @@ export async function runStep(step: StepSpec, options: RunStepOptions): Promise<
     shell: options.shell === true ? true : undefined
   };
 
+  const subprocess = execa(step.command, args, execaOptions);
+  let timedOut = false;
+  let killPromise: Promise<void> | undefined;
+  let forceKillTimer: NodeJS.Timeout | undefined;
+  const timeoutTimer =
+    Number.isFinite(timeoutMs) && timeoutMs > 0
+      ? setTimeout(() => {
+          timedOut = true;
+          const pid = subprocess.pid;
+          killPromise = killProcessTree(pid);
+          if (isPosix && pid !== undefined) {
+            forceKillTimer = setTimeout(() => sendPosixGroupSignal(pid, "SIGKILL"), 500);
+            forceKillTimer.unref?.();
+          }
+        }, timeoutMs)
+      : undefined;
+
   try {
-    const result = await execa(step.command, args, execaOptions);
+    const result = await subprocess;
+    if (killPromise) await killPromise;
+    if (timedOut && isPosix && subprocess.pid !== undefined) {
+      // Ensure stubborn descendants ignoring SIGTERM do not survive timeout.
+      sendPosixGroupSignal(subprocess.pid, "SIGKILL");
+    }
     return {
       command: step.command,
       args,
-      exitCode: result.exitCode ?? null,
+      exitCode: timedOut ? null : (result.exitCode ?? null),
       stdout: typeof result.stdout === "string" ? result.stdout : String(result.stdout ?? ""),
       stderr: typeof result.stderr === "string" ? result.stderr : String(result.stderr ?? ""),
       durationMs: Date.now() - started,
-      timedOut: (result as { timedOut?: unknown }).timedOut === true,
+      timedOut,
       cwd
     };
   } catch (err) {
-    const anyErr = err as { timedOut?: boolean; stdout?: string; stderr?: string; exitCode?: number };
-    if (anyErr.timedOut) {
+    if (killPromise) await killPromise;
+    if (timedOut) {
+      const anyErr = err as { stdout?: string; stderr?: string };
       return {
         command: step.command,
         args,
@@ -112,6 +147,9 @@ export async function runStep(step: StepSpec, options: RunStepOptions): Promise<
       };
     }
     throw err;
+  } finally {
+    if (timeoutTimer) clearTimeout(timeoutTimer);
+    if (forceKillTimer) clearTimeout(forceKillTimer);
   }
 }
 

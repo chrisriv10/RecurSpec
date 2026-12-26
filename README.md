@@ -203,7 +203,7 @@ backend, `safety.network: deny` remains advisory with a warning. See
 ```yaml
 - uses: actions/checkout@v4
 
-- uses: chrisriv10/RecurSpec@v0.4.0
+- uses: chrisriv10/RecurSpec@v0.4.1
   with:
     config: recurspec.yml
 ```

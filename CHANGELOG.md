@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.4.1
+
+### Security & Fixes
+
+- Prevented parent `process.env` secrets from leaking into child processes by
+  setting `extendEnv: false` on `execa` calls in `src/runner/process.ts`, while
+  adding minimal POSIX passthrough variables (`HOME`, `TMPDIR`) alongside `PATH`
+  and Windows system variables in `src/runner/env.ts`.
+- Added centralized symlink-aware workspace containment
+  (`resolveInWorkspaceReal` in `src/safety/paths.ts`), walking to the nearest
+  existing ancestor and checking dangling symlinks via `readlink`, and applied
+  it across file assertions (`src/assertions/files.ts`), JSON assertions
+  (`src/assertions/json.ts`), workspace/mutation operations
+  (`src/runner/workspace.ts`), and `resolveStepCwd` (`src/runner/process.ts`).
+- Fixed `resolveExecutable` (`src/runner/resolve-exe.ts`) to require
+  `statSync(p).isFile()` (so directories with `+x` on POSIX do not pass) and
+  to resolve relative executable paths against the execution `cwd` rather than
+  `process.cwd()`, threaded through `ExecutionBackend.checkExecutable`.
+- Implemented cross-platform process-tree termination on step timeout in
+  `src/runner/process.ts` (`taskkill /pid <pid> /T /F` on Windows;
+  `detached: true` process-group `SIGTERM` with `500ms` `SIGKILL` escalation on
+  POSIX) so spawned descendants do not outlive timed-out parents. Both timers
+  are cleared in `finally` (and the escalation timer is `.unref()`ed).
+- Added explicit threat-model documentation in `docs/safety.md` clarifying the
+  local backend guardrails vs. Docker/Podman OS-level isolation boundary.
+
 ## 0.4.0
 
 ### Added

@@ -1,4 +1,5 @@
-﻿import { access } from "node:fs/promises";
+﻿import { access, mkdtemp, readFile, rm } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { runStep } from "../../src/runner/process.js";
@@ -119,6 +120,87 @@ describe("cross-platform paths", () => {
       expect(result.failureMatched).toBe(true);
     } finally {
       delete process.env["RS_HARDENING_PROBE"];
+    }
+  });
+
+  it("blocks uninherited parent process.env secrets via extendEnv: false", async () => {
+    process.env["RECURSPEC_PARENT_SECRET"] = "super-secret-value";
+    try {
+      const blocked = await runSingleCase({
+        name: "no-parent-secret-leak",
+        run: {
+          command: process.execPath,
+          args: ["-e", "process.stdout.write(String(process.env.RECURSPEC_PARENT_SECRET ?? 'MISSING'))"]
+        },
+        failure: { exitCode: 0, stdout: { contains: "MISSING" } },
+        recovery: { steps: [] },
+        verify: { rerunOriginal: false }
+      });
+      expect(blocked.failureMatched).toBe(true);
+      expect(blocked.initialFailure?.stdout).toBe("MISSING");
+
+      const allowed = await runSingleCase({
+        name: "explicit-parent-secret-allowed",
+        inheritEnv: ["RECURSPEC_PARENT_SECRET"],
+        run: {
+          command: process.execPath,
+          args: ["-e", "process.stdout.write(String(process.env.RECURSPEC_PARENT_SECRET ?? 'MISSING'))"]
+        },
+        failure: { exitCode: 0, stdout: { contains: "super-secret-value" } },
+        recovery: { steps: [] },
+        verify: { rerunOriginal: false }
+      });
+      expect(allowed.failureMatched).toBe(true);
+    } finally {
+      delete process.env["RECURSPEC_PARENT_SECRET"];
+    }
+  });
+
+  it("terminates descendant processes on timeout", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "rs-tree-kill-"));
+    const pidFile = path.join(dir, "child.pid");
+    let childPid: number | undefined;
+    const isAlive = (pid: number): boolean => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch (err) {
+        return (err as NodeJS.ErrnoException).code === "EPERM";
+      }
+    };
+    try {
+      const script = [
+        "const { spawn } = require('node:child_process');",
+        "const fs = require('node:fs');",
+        "const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'ignore' });",
+        "fs.writeFileSync(process.argv[1], String(child.pid));",
+        "setTimeout(() => {}, 30000);"
+      ].join(" ");
+      const res = await runStep(
+        { command: process.execPath, args: ["-e", script, pidFile] },
+        { cwd: dir, env: { PATH: process.env["PATH"] ?? "" }, defaultTimeoutMs: 500 }
+      );
+      expect(res.timedOut).toBe(true);
+      childPid = Number((await readFile(pidFile, "utf8")).trim());
+      expect(Number.isInteger(childPid) && childPid > 0).toBe(true);
+
+      // Give the OS a short moment to reap the killed descendant.
+      let alive = true;
+      for (let i = 0; i < 20; i += 1) {
+        alive = isAlive(childPid);
+        if (!alive) break;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      expect(alive).toBe(false);
+    } finally {
+      if (childPid && isAlive(childPid)) {
+        try {
+          process.kill(childPid, "SIGKILL");
+        } catch {
+          // ignore
+        }
+      }
+      await rm(dir, { recursive: true, force: true });
     }
   });
 });

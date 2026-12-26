@@ -306,7 +306,7 @@ export async function runCase(
     }
   }
 
-  if (!safety.shell && backend.checkExecutable && backend.checkExecutable(kase.run.command, caseEnv) === null) {
+  if (!safety.shell && backend.checkExecutable && backend.checkExecutable(kase.run.command, caseEnv, caseCwd) === null) {
     errorDetail =
       "Could not execute the original command: " + JSON.stringify(kase.run.command) + " was not found on PATH. " +
       "Install the tool under test or fix the case run.command.";

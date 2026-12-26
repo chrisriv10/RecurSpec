@@ -41,12 +41,31 @@ emitted. See [backends.md](backends.md) for container portability, resource limi
 SELinux notes, and the full threat model (including that `beforeAll`/`afterAll` run on
 the host).
 
+## Threat model & backend boundary
+
+The **local backend** provides defense-in-depth guardrails against accidental or
+buggy recovery commands (workspace temp isolation with symlink-aware realpath
+containment, `extendEnv: false` strict environment allowlisting, non-shell argv
+execution, dangerous-command blocking, and process-tree timeout cleanup). It is
+**not** an OS-level sandbox against intentionally hostile or compromised
+binaries.
+
+When testing untrusted CLIs, use the **Docker or Podman backend**
+(`backend.runtime: docker | podman`), which provides the OS-level isolation
+boundary (container filesystem mount, resource limits, and `--network=none`
+enforcement for `safety.network: deny`). See [backends.md](backends.md) for the
+full container threat model (including that `beforeAll`/`afterAll` run on the
+host).
+
 ## Environment hygiene
 
-Child processes inherit only `PATH` (plus Windows system variables) on the `local`
-backend, configured defaults, explicit `inheritEnv` entries, and case `env` (container
-backends exclude host OS passthrough vars; see [backends.md](backends.md)). Secrets
-listed in `secrets` (including values introduced via `mutate.envSet`) are masked as
-`***` across stored output, `extractedAdvice`, `decision`, `verification`,
+Child processes run with `extendEnv: false` so parent `process.env` secrets
+never leak implicitly. On the `local` backend, only `PATH` plus minimal OS
+variables (`HOME`, `TMPDIR` on POSIX; `SystemRoot`, `WINDIR`, `TEMP`, `TMP`,
+`PATHEXT`, `COMSPEC` on Windows), configured defaults, explicit `inheritEnv`
+entries, and case `env` are passed through (container backends exclude host OS
+passthrough vars; see [backends.md](backends.md)). Secrets listed in `secrets`
+(including values introduced via `mutate.envSet`) are masked as `***` across
+stored output, `extractedAdvice`, `decision`, `verification`,
 `safetyEvaluations`, `trace`, `warnings`, `failureDetail`, `blockedReason`, and
 `error` before any reporter renders them.

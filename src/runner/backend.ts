@@ -25,7 +25,7 @@ export interface ExecutionBackend {
   readonly enforcesNetworkIsolation: boolean;
   readonly includeHostEnv: boolean;
   preflight?(): Promise<void>;
-  checkExecutable?(command: string, env: Record<string, string>): string | null;
+  checkExecutable?(command: string, env: Record<string, string>, cwd?: string): string | null;
   runStep(step: StepSpec, options: BackendRunOptions): Promise<ExecutedCommand>;
   dispose?(): Promise<void>;
 }

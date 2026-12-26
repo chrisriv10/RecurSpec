@@ -1,7 +1,7 @@
 import { access } from "node:fs/promises";
 import { constants } from "node:fs";
 import path from "node:path";
-import { resolveInWorkspace } from "../safety/paths.js";
+import { resolveInWorkspaceReal } from "../safety/paths.js";
 import type { VerificationDetail } from "../types/result.js";
 
 async function exists(p: string): Promise<boolean> {
@@ -22,7 +22,7 @@ export async function checkFiles(
   for (const rel of files.exists ?? []) {
     let resolved: string;
     try {
-      resolved = resolveInWorkspace(workspaceDir, rel);
+      resolved = await resolveInWorkspaceReal(workspaceDir, rel);
     } catch (err) {
       details.push({ ok: false, kind: "files.exists", message: String((err as Error).message) });
       continue;
@@ -37,7 +37,7 @@ export async function checkFiles(
   for (const rel of files.notExists ?? []) {
     let resolved: string;
     try {
-      resolved = resolveInWorkspace(workspaceDir, rel);
+      resolved = await resolveInWorkspaceReal(workspaceDir, rel);
     } catch (err) {
       details.push({ ok: false, kind: "files.notExists", message: String((err as Error).message) });
       continue;

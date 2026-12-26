@@ -1,8 +1,9 @@
-﻿import { accessSync, constants } from "node:fs";
+﻿import { accessSync, constants, statSync } from "node:fs";
 import path from "node:path";
 
 function isExecutableFile(p: string): boolean {
   try {
+    if (!statSync(p).isFile()) return false;
     accessSync(p, constants.X_OK);
     return true;
   } catch {
@@ -14,13 +15,15 @@ function isExecutableFile(p: string): boolean {
 // or null when nothing executable matches. Unlike spawning and inspecting
 // the failure, this behaves identically on Windows, macOS, and Linux:
 // a missing tool is always reported the same way.
-export function resolveExecutable(command: string, env: Record<string, string>): string | null {
+export function resolveExecutable(command: string, env: Record<string, string>, cwd?: string): string | null {
   const trimmed = command.trim();
   if (trimmed.length === 0) return null;
   if (trimmed.includes("/") || trimmed.includes("\\")) {
-    const candidates = [trimmed];
+    const baseDir = cwd ?? process.cwd();
+    const resolved = path.isAbsolute(trimmed) ? trimmed : path.resolve(baseDir, trimmed);
+    const candidates = [resolved];
     if (process.platform === "win32") {
-      candidates.push(trimmed + ".exe", trimmed + ".cmd", trimmed + ".bat");
+      candidates.push(resolved + ".exe", resolved + ".cmd", resolved + ".bat");
     }
     for (const c of candidates) {
       if (isExecutableFile(c)) return c;

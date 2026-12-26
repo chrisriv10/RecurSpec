@@ -9,8 +9,8 @@ export class LocalBackend implements ExecutionBackend {
   readonly enforcesNetworkIsolation = false;
   readonly includeHostEnv = true;
 
-  checkExecutable(command: string, env: Record<string, string>): string | null {
-    return resolveExecutable(command, env);
+  checkExecutable(command: string, env: Record<string, string>, cwd?: string): string | null {
+    return resolveExecutable(command, env, cwd);
   }
 
   runStep(step: StepSpec, options: BackendRunOptions): Promise<ExecutedCommand> {

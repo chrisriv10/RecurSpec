@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { resolveInWorkspace } from "../safety/paths.js";
+import { resolveInWorkspaceReal } from "../safety/paths.js";
 import type { JsonAssertion } from "../types/config.js";
 import type { VerificationDetail } from "../types/result.js";
 
@@ -26,7 +26,7 @@ export async function checkJsonAssertions(
   for (const assertion of list) {
     let resolved: string;
     try {
-      resolved = resolveInWorkspace(workspaceDir, assertion.path);
+      resolved = await resolveInWorkspaceReal(workspaceDir, assertion.path);
     } catch (err) {
       details.push({ ok: false, kind: "json", message: String((err as Error).message) });
       continue;

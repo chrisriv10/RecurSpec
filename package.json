@@ -1,6 +1,6 @@
 {
   "name": "recurspec",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Test whether your error messages actually get users unstuck.",
   "type": "module",
   "license": "MIT",

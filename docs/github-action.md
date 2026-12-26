@@ -20,7 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: chrisriv10/RecurSpec@v0.4.0
+      - uses: chrisriv10/RecurSpec@v0.4.1
         with:
           config: recurspec.yml
 ```
@@ -106,7 +106,7 @@ warning annotation. All annotation messages are secret-masked and sanitized.
 The Action writes report files but never uploads them. Upload explicitly:
 
 ```yaml
-- uses: chrisriv10/RecurSpec@v0.4.0
+- uses: chrisriv10/RecurSpec@v0.4.1
   id: recurspec
   with:
     config: recurspec.yml
@@ -126,7 +126,7 @@ The Action writes report files but never uploads them. Upload explicitly:
 Inspect recovery plans without executing anything:
 
 ```yaml
-- uses: chrisriv10/RecurSpec@v0.4.0
+- uses: chrisriv10/RecurSpec@v0.4.1
   with:
     config: recurspec.yml
     dry-run: "true"
@@ -139,7 +139,7 @@ to describe; the step fails clearly if they are combined.
 ## Filtering
 
 ```yaml
-- uses: chrisriv10/RecurSpec@v0.4.0
+- uses: chrisriv10/RecurSpec@v0.4.1
   with:
     config: recurspec.yml
     case: "deploy-before-init, expired-session"
@@ -155,7 +155,7 @@ the Action is `v0.2.0`; do not use `v0.1.0` for Action steps. Prefer exact
 release tags (or stronger, a full commit SHA) over `@main`:
 
 ```yaml
-- uses: chrisriv10/RecurSpec@v0.4.0
+- uses: chrisriv10/RecurSpec@v0.4.1
 # or, strongest:
 - uses: chrisriv10/RecurSpec@<full-commit-sha>
 ```
