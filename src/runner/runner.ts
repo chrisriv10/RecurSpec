@@ -1,6 +1,7 @@
 import { parseDuration } from "../config/duration.js";
 import { checkExitCode, checkStream } from "../assertions/output.js";
-import { deriveRecoveryPlan } from "../recovery/engine.js";
+import { runAgentHygieneChecks } from "../agent/hygiene.js";
+import { deriveRecoveryPlan, parseStructuredContract } from "../recovery/engine.js";
 import { extractFromStreams } from "../recovery/extractor.js";
 import { findUnboundInAdvice, substitutePlaceholders } from "../recovery/placeholders.js";
 import { rankCandidates, selectCandidate, buildDecision } from "../recovery/ranking.js";
@@ -87,7 +88,7 @@ export async function runCase(
   const workspace = await createWorkspace(slug(kase.name));
   const recoverySteps: ExecutedCommand[] = [];
   const safetyEvaluations: SafetyEvaluation[] = [];
-  let verification: VerificationDetail[] = [];
+  const verification: VerificationDetail[] = [];
   let initialFailure: ExecutedCommand | null = null;
   let extractedAdvice: ExtractedAdvice[] = [];
   let selectedAdvice: ExtractedAdvice | null = null;
@@ -654,10 +655,60 @@ export async function runCase(
     return null;
   };
 
+  if (kase.hygiene) {
+    const hygieneDetails = await runAgentHygieneChecks(kase, initial, backend, base);
+    verification.push(...hygieneDetails);
+  }
+
+  let structuredRetryVerified = false;
+  if (kase.recovery?.source === "structured" || kase.recovery?.format === "json") {
+    const contract = parseStructuredContract(initial.stdout, initial.stderr, kase.recovery.structured);
+    if (kase.recovery.structured?.stdoutClean) {
+      verification.push({
+        ok: contract.stdoutCleanOk === true,
+        kind: "structured.stdoutClean",
+        message: contract.stdoutCleanMessage ?? "stdoutClean check completed."
+      });
+    }
+    if (contract.userActionRequired === true) {
+      const reason =
+        contract.userActionReason ??
+        "Structured error payload requires manual user action (userActionRequired: true).";
+      decisionKind = "none";
+      decisionEvidence = reason;
+      failureDetail = reason;
+      return finishWithTeardown("USER_ACTION_REQUIRED");
+    }
+    if (kase.recovery.structured?.expectRetryable) {
+      if (contract.retryable === false) {
+        verification.push({
+          ok: false,
+          kind: "structured.retryable",
+          message: "Structured error reported retryable: false, expected retryable: true."
+        });
+        return finishWithTeardown("VERIFY_FAILED");
+      }
+      if (contract.retryable === undefined) {
+        verification.push({
+          ok: false,
+          kind: "structured.retryable",
+          message: "Structured error did not report a boolean retryable field (expected true)."
+        });
+        return finishWithTeardown("VERIFY_FAILED");
+      }
+      verification.push({
+        ok: true,
+        kind: "structured.retryable",
+        message: "Structured error reported retryable: true."
+      });
+      structuredRetryVerified = true;
+    }
+  }
+
   const plan = deriveRecoveryPlan(kase, initial, { originalCommand: kase.run.command });
   debugLog("case " + kase.name + " plan=" + plan.kind);
 
-  if (plan.kind === "none") {
+  if (plan.kind === "none" && !structuredRetryVerified) {
     extractedAdvice = plan.all;
     decisionKind = "none";
     decisionRanked = plan.all;
@@ -673,7 +724,10 @@ export async function runCase(
     return finishWithTeardown("AMBIGUOUS_RECOVERY");
   }
 
-  if (plan.kind === "steps") {
+  if (plan.kind === "none" && structuredRetryVerified) {
+    decisionKind = "none";
+    decisionEvidence = "structured error declared retryable: true; retrying original command directly";
+  } else if (plan.kind === "steps") {
     decisionKind = "steps";
     decisionEvidence = "explicit recovery.steps declared by the contract";
     if (plan.steps.length > maxHops) {
@@ -785,7 +839,7 @@ export async function runCase(
     }
     const sequenceStatus = await runAdviceQueue(pending);
     if (sequenceStatus) return finishWithTeardown(sequenceStatus);
-  } else {
+  } else if (plan.kind === "candidate") {
     extractedAdvice = plan.all;
     selectedAdvice = plan.candidate;
     decisionKind = "single";
@@ -795,7 +849,10 @@ export async function runCase(
     if (candidateStatus) return finishWithTeardown(candidateStatus);
   }
 
-  const verify = kase.verify ?? { rerunOriginal: true, exitCode: 0 as const };
+  const verify =
+    plan.kind === "none" && structuredRetryVerified && resolveCompletionMode(kase.verify) !== "retry"
+      ? { mode: "retry" as const, exitCode: 0 as const }
+      : (kase.verify ?? { rerunOriginal: true, exitCode: 0 as const });
   let verifyOutcome: VerifyOutcome;
   try {
     verifyOutcome = await verifyCompletion(verify, {
@@ -809,7 +866,7 @@ export async function runCase(
     await runHooks(config.afterEach, "afterEach");
     return finish("INTERNAL_ERROR");
   }
-  verification = verifyOutcome.details;
+  verification.push(...verifyOutcome.details);
   const rerun = verifyOutcome.rerun;
   if (mode === "retry" && rerun) {
     graph.addNode("verification", "retry " + displayCommand(rerun.command, rerun.args) + " -> exit " + String(rerun.exitCode));

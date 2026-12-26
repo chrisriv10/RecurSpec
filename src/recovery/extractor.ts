@@ -1,5 +1,6 @@
 import { tokenizeCommandLine } from "./tokenizer.js";
 import { attachAdviceGroups } from "./grouping.js";
+import { extractGutterLabelCommand, stripAnsiLinear, stripDiagnosticGutter } from "./chrome.js";
 import type { ExtractedAdvice } from "../types/result.js";
 
 interface RawHit {
@@ -74,8 +75,48 @@ function harvestHintLine(line: string, lineNumber: number, hits: RawHit[]): void
   });
 }
 
-function harvestFromLine(line: string, lineNumber: number, hits: RawHit[]): void {
+function harvestFromLine(rawLine: string, lineNumber: number, hits: RawHit[]): void {
+  const guttered = stripDiagnosticGutter(rawLine);
+  const line = guttered.hadChrome ? guttered.text : rawLine;
   harvestHintLine(line, lineNumber, hits);
+  const gutterLabel = extractGutterLabelCommand(rawLine);
+  if (gutterLabel) {
+    const labelText = gutterLabel.text;
+    const stripped = stripWrapping(labelText);
+    const hasInlineHint = INLINE_PATTERNS.some((inline) => inline.re.test(labelText));
+    if (!hasInlineHint && stripped.length > 0 && stripped.length <= 300) {
+      const offset = rawLine.indexOf(labelText);
+      hits.push({
+        raw: stripped,
+        pattern: gutterLabel.hadChrome ? "chrome-gutter" : "help-colon",
+        confidence: 0.8,
+        line: lineNumber,
+        column: Math.max(0, offset)
+      });
+    }
+    if (hasInlineHint) {
+      for (const inline of INLINE_PATTERNS) {
+        const flags = inline.re.flags.includes("g") ? inline.re.flags : inline.re.flags + "g";
+        const re = new RegExp(inline.re.source, flags);
+        const m = re.exec(labelText);
+        if (m && m[1]) {
+          const candidate = stripWrapping(m[1]);
+          if (candidate.length > 0 && candidate.length <= 300) {
+            const offset = rawLine.indexOf(m[1]);
+            hits.push({
+              raw: candidate,
+              pattern: gutterLabel.hadChrome ? "chrome-gutter" : inline.pattern,
+              confidence: Math.max(inline.confidence, 0.85),
+              line: lineNumber,
+              column: Math.max(0, offset)
+            });
+          }
+          break;
+        }
+      }
+      return;
+    }
+  }
   for (const lead of LEAD_PATTERNS) {
     const m = lead.re.exec(line);
     if (m && m[1]) {
@@ -147,11 +188,8 @@ export interface ExtractionOptions {
   mode?: "command" | "all";
 }
 
-// eslint-disable-next-line no-control-regex -- ANSI escapes are control characters by definition.
-const ANSI_PATTERN = /\u001b\[[0-9;?]*[A-Za-z]|\u001b\][^\u0007]*(?:\u0007|\u001b\\)|\u001b[@-_]/g;
-
 export function stripAnsi(text: string): string {
-  return text.replace(ANSI_PATTERN, "");
+  return stripAnsiLinear(text);
 }
 
 const CONT_LEADS: Array<{ re: RegExp; pattern: string; confidence: number }> = [

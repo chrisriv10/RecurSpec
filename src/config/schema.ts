@@ -33,9 +33,37 @@ const failureSchema = z.object({
   stderr: streamAssertionSchema.optional()
 });
 
+const structuredErrorSchema = z
+  .object({
+    nextField: z.string().min(1).optional().describe("Dot-path field containing the next recovery command."),
+    retryableField: z.string().min(1).optional().describe("Dot-path field containing a boolean retryable flag."),
+    userActionRequiredField: z
+      .string()
+      .min(1)
+      .optional()
+      .describe("Dot-path field containing a boolean userActionRequired flag."),
+    expectRetryable: z.boolean().optional().describe("Assert that the error reports retryable and retrying succeeds."),
+    stdoutClean: z
+      .boolean()
+      .optional()
+      .describe("Assert stdout stays empty for stderr JSON errors, or strictly valid JSON for stdout JSON errors.")
+  })
+  .strict();
+
+const agentHygieneSchema = z
+  .object({
+    copyPasteSafe: z.boolean().optional().describe("Check commands under deterministic COLUMNS width for wrapping/chrome."),
+    closedStdinFailFast: z.boolean().optional().describe("Verify the CLI exits promptly non-zero when stdin is closed."),
+    stderrOnlyErrors: z.boolean().optional().describe("Assert failing commands write error output to stderr, not stdout."),
+    noColorClean: z.boolean().optional().describe("Verify NO_COLOR=1 emits zero ANSI escape sequences."),
+    columns: z.number().int().min(20).max(400).optional().describe("Terminal column width used for copyPasteSafe (default: 80).")
+  })
+  .strict();
+
 const recoverySchema = z.object({
   source: z.enum(["output", "structured", "explicit"]).optional(),
   format: z.enum(["json", "text"]).optional(),
+  structured: structuredErrorSchema.optional().describe("Structured JSON error contract field mappings and assertions."),
   extract: z
     .object({
       mode: z.enum(["command", "all"]).optional(),
@@ -201,7 +229,8 @@ const caseSchema = z.object({
   failure: failureSchema.optional().describe("Expected initial failure assertions."),
   recovery: recoverySchema.optional().describe("How to obtain and constrain recovery commands."),
   verify: verifySchema.optional().describe("Post-recovery verification rules (retry, goal, or custom)."),
-  safety: safetySchema.optional().describe("Per-case safety policy overrides.")
+  safety: safetySchema.optional().describe("Per-case safety policy overrides."),
+  hygiene: agentHygieneSchema.optional().describe("Opt-in non-TTY and copy-paste agent-readiness hygiene checks.")
 });
 
 const backendLimitsSchema = z

@@ -11,6 +11,7 @@ export interface RunStepOptions {
   env?: Record<string, string>;
   defaultTimeoutMs: number;
   stdinLines?: string[];
+  closeStdin?: boolean;
   shell?: boolean;
 }
 
@@ -60,7 +61,13 @@ export async function runStep(step: StepSpec, options: RunStepOptions): Promise<
   // workspace), never against the RecurSpec process cwd.
   const cwd = await resolveStepCwd(step.cwd, options.cwd);
   const started = Date.now();
-  const stdinInput = step.stdin ? step.stdin.join("\n") + "\n" : options.stdinLines ? options.stdinLines.join("\n") + "\n" : undefined;
+  const stdinInput = options.closeStdin
+    ? undefined
+    : step.stdin
+      ? step.stdin.join("\n") + "\n"
+      : options.stdinLines
+        ? options.stdinLines.join("\n") + "\n"
+        : undefined;
 
   const execaOptions: ExecaOptions = {
     cwd,
@@ -74,7 +81,7 @@ export async function runStep(step: StepSpec, options: RunStepOptions): Promise<
     maxBuffer: 100 * 1024 * 1024,
     reject: false,
     stripFinalNewline: false,
-    input: stdinInput,
+    ...(options.closeStdin ? { stdio: ["ignore", "pipe", "pipe"] as const } : { input: stdinInput }),
     shell: options.shell === true ? true : undefined
   };
 

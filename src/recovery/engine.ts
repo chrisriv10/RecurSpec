@@ -1,7 +1,8 @@
 import { extractFromStreams } from "./extractor.js";
 import { extractWithCustomPattern } from "./placeholders.js";
 import { rankCandidates, selectCandidate } from "./ranking.js";
-import type { RecoveryCase } from "../types/config.js";
+import { splitShellWords } from "../util/shlex.js";
+import type { RecoveryCase, StructuredErrorSpec } from "../types/config.js";
 import type { ExecutedCommand, ExtractedAdvice } from "../types/result.js";
 import type { StepSpec } from "../types/config.js";
 
@@ -28,7 +29,7 @@ export function deriveRecoveryPlan(
   }
 
   if (recovery.source === "structured" || recovery.format === "json") {
-    const structured = parseStructuredRecovery(failure.stdout, failure.stderr);
+    const structured = parseStructuredContract(failure.stdout, failure.stderr, recovery.structured).advice;
     if (structured.length > 0) {
       const ranked = rankCandidates(structured, {
         prefer: recovery.prefer ?? ["stderr", "stdout"],
@@ -80,74 +81,205 @@ export function deriveRecoveryPlan(
   return { kind: "none", all: ranked };
 }
 
-export function parseStructuredRecovery(stdout: string, stderr: string): ExtractedAdvice[] {
-  const out: ExtractedAdvice[] = [];
-  const streams: Array<{ text: string; source: "stderr" | "stdout" }> = [
-    { text: stdout, source: "stdout" },
-    { text: stderr, source: "stderr" }
-  ];
-  for (const { text, source } of streams) {
-    const trimmed = text.trim();
-    if (!trimmed.startsWith("{")) continue;
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(trimmed);
-    } catch {
-      continue;
-    }
-    if (typeof parsed !== "object" || parsed === null) continue;
-    const recovery = (parsed as { recovery?: unknown }).recovery;
-    if (typeof recovery !== "object" || recovery === null) continue;
-    const commands = (recovery as { commands?: unknown }).commands;
-    if (!Array.isArray(commands)) continue;
-    // Multi-command arrays are ambiguous unless the producer explicitly
-    // declares that declaration order is required. This keeps older payloads
-    // on the safe AMBIGUOUS_RECOVERY path.
-    const ordered = (recovery as { sequence?: unknown }).sequence === true;
-    const entries: ExtractedAdvice[] = [];
-    commands.forEach((entry: unknown, idx: number) => {
-      if (Array.isArray(entry) && entry.length > 0 && typeof entry[0] === "string") {
-        const parts = entry.map(String);
-        const cmd = parts[0] as string;
-        const args = parts.slice(1);
+export interface StructuredContractResult {
+  advice: ExtractedAdvice[];
+  stream: "stderr" | "stdout" | null;
+  retryable?: boolean;
+  userActionRequired?: boolean;
+  userActionReason?: string;
+  stdoutCleanOk?: boolean;
+  stdoutCleanMessage?: string;
+}
+
+function readJsonField(obj: unknown, fieldPath: string): unknown {
+  let current: unknown = obj;
+  for (const segment of fieldPath.split(".")) {
+    if (typeof current !== "object" || current === null || Array.isArray(current)) return undefined;
+    current = (current as Record<string, unknown>)[segment];
+  }
+  return current;
+}
+
+function readFirstField(obj: unknown, candidates: string[]): unknown {
+  for (const path of candidates) {
+    const val = readJsonField(obj, path);
+    if (val !== undefined) return val;
+  }
+  return undefined;
+}
+
+function toAdviceEntries(rawCommands: unknown, source: "stderr" | "stdout", ordered: boolean): ExtractedAdvice[] {
+  const list = Array.isArray(rawCommands) ? rawCommands : [rawCommands];
+  const entries: ExtractedAdvice[] = [];
+  list.forEach((entry: unknown, idx: number) => {
+    if (typeof entry === "string") {
+      const words = splitShellWords(entry.trim());
+      if (words && words.length > 0 && typeof words[0] === "string") {
+        const [cmd, ...args] = words as [string, ...string[]];
         entries.push({
           command: cmd,
           args,
-          raw: cmd + " " + args.join(" "),
+          raw: entry.trim(),
           source,
           line: 1 + idx,
           confidence: 1,
           pattern: "structured-json"
         });
-      } else if (typeof entry === "object" && entry !== null) {
-        const obj = entry as { command?: unknown; args?: unknown };
-        if (typeof obj.command === "string") {
-          const args = Array.isArray(obj.args) ? obj.args.map(String) : [];
-          entries.push({
-            command: obj.command,
-            args,
-            raw: obj.command + " " + args.join(" "),
-            source,
-            line: 1 + idx,
-            confidence: 1,
-            pattern: "structured-json"
-          });
+      }
+    } else if (Array.isArray(entry) && entry.length > 0 && typeof entry[0] === "string") {
+      const parts = entry.map(String);
+      const cmd = parts[0] as string;
+      const args = parts.slice(1);
+      entries.push({
+        command: cmd,
+        args,
+        raw: cmd + " " + args.join(" "),
+        source,
+        line: 1 + idx,
+        confidence: 1,
+        pattern: "structured-json"
+      });
+    } else if (typeof entry === "object" && entry !== null) {
+      const obj = entry as { command?: unknown; args?: unknown };
+      if (typeof obj.command === "string") {
+        const args = Array.isArray(obj.args) ? obj.args.map(String) : [];
+        entries.push({
+          command: obj.command,
+          args,
+          raw: obj.command + " " + args.join(" "),
+          source,
+          line: 1 + idx,
+          confidence: 1,
+          pattern: "structured-json"
+        });
+      }
+    }
+  });
+  if (ordered && entries.length > 1) {
+    const id = source + "-structured-sequence";
+    entries.forEach((entry, index) => {
+      entry.group = {
+        id,
+        relation: "sequence",
+        evidence: 'structured recovery.commands declares "sequence": true',
+        index,
+        size: entries.length
+      };
+    });
+  }
+  return entries;
+}
+
+function tryParseJsonObject(text: string): Record<string, unknown> | null {
+  const trimmed = text.trim();
+  if (!trimmed.startsWith("{")) return null;
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function tryExtractEmbeddedJsonObject(text: string): Record<string, unknown> | null {
+  for (const line of text.split(/\r?\n/)) {
+    const parsed = tryParseJsonObject(line);
+    if (parsed) return parsed;
+  }
+  return null;
+}
+
+export function parseStructuredContract(
+  stdout: string,
+  stderr: string,
+  spec: StructuredErrorSpec = {}
+): StructuredContractResult {
+  const result: StructuredContractResult = { advice: [], stream: null };
+  const nextPaths = spec.nextField
+    ? [spec.nextField]
+    : ["next", "suggestion", "fix", "recovery.next", "recovery.suggestion", "recovery.fix"];
+  const retryablePaths = spec.retryableField
+    ? [spec.retryableField]
+    : ["retryable", "recovery.retryable"];
+  const userActionPaths = spec.userActionRequiredField
+    ? [spec.userActionRequiredField]
+    : ["userActionRequired", "user_action_required", "recovery.userActionRequired", "recovery.user_action_required"];
+
+  const streams: Array<{ text: string; source: "stderr" | "stdout" }> = [
+    { text: stdout, source: "stdout" },
+    { text: stderr, source: "stderr" }
+  ];
+
+  for (const { text, source } of streams) {
+    const strictParsed = tryParseJsonObject(text);
+    const parsed = strictParsed ?? (spec.stdoutClean && source === "stdout" ? tryExtractEmbeddedJsonObject(text) : null);
+    if (!parsed) continue;
+    if (result.stream === null) result.stream = source;
+
+    if (spec.stdoutClean) {
+      if (source === "stderr") {
+        const clean = stdout.trim() === "";
+        result.stdoutCleanOk = clean;
+        result.stdoutCleanMessage = clean
+          ? "stdout remained empty for stderr JSON error."
+          : "Expected stdout to be empty when structured JSON error is emitted on stderr.";
+      } else {
+        const clean = strictParsed !== null;
+        result.stdoutCleanOk = clean;
+        result.stdoutCleanMessage = clean
+          ? "stdout contained strictly valid JSON."
+          : "Expected stdout to contain only valid JSON with no stray prose or banner text.";
+      }
+    }
+
+    const recovery = readJsonField(parsed, "recovery");
+    const hasLegacyCommands =
+      typeof recovery === "object" &&
+      recovery !== null &&
+      Array.isArray((recovery as { commands?: unknown }).commands);
+
+    if (hasLegacyCommands) {
+      const ordered = (recovery as { sequence?: unknown }).sequence === true;
+      result.advice.push(
+        ...toAdviceEntries((recovery as { commands: unknown[] }).commands, source, ordered)
+      );
+    } else {
+      const nextVal = readFirstField(parsed, nextPaths);
+      if (nextVal !== undefined) {
+        result.advice.push(...toAdviceEntries(nextVal, source, false));
+      }
+    }
+
+    if (result.retryable === undefined) {
+      const retryVal = readFirstField(parsed, retryablePaths);
+      if (typeof retryVal === "boolean") result.retryable = retryVal;
+    }
+
+    if (result.userActionRequired === undefined) {
+      const uarVal = readFirstField(parsed, userActionPaths);
+      if (typeof uarVal === "boolean") {
+        result.userActionRequired = uarVal;
+        if (uarVal) {
+          const message = readFirstField(parsed, ["message", "error", "reason", "recovery.reason"]);
+          result.userActionReason =
+            typeof message === "string" && message.trim().length > 0
+              ? message.trim()
+              : "Structured error payload requires manual user action (userActionRequired: true).";
         }
       }
-    });
-    if (ordered && entries.length > 1) {
-      const id = source + "-structured-sequence";
-      entries.forEach((entry, index) => {
-        entry.group = {
-          id,
-          relation: "sequence",
-          evidence: 'structured recovery.commands declares "sequence": true',
-          index,
-          size: entries.length
-        };
-      });
     }
-    out.push(...entries);
   }
-  return out;
+
+  if (spec.stdoutClean && result.stdoutCleanOk === undefined) {
+    result.stdoutCleanOk = false;
+    result.stdoutCleanMessage = "Expected structured JSON error output to verify stdoutClean, but no JSON payload was found.";
+  }
+
+  return result;
+}
+
+export function parseStructuredRecovery(stdout: string, stderr: string): ExtractedAdvice[] {
+  return parseStructuredContract(stdout, stderr).advice;
 }

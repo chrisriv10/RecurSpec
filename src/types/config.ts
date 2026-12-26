@@ -47,10 +47,27 @@ export interface ExtractSpec {
   group?: string;
 }
 
+export interface StructuredErrorSpec {
+  nextField?: string;
+  retryableField?: string;
+  userActionRequiredField?: string;
+  expectRetryable?: boolean;
+  stdoutClean?: boolean;
+}
+
+export interface AgentHygieneSpec {
+  copyPasteSafe?: boolean;
+  closedStdinFailFast?: boolean;
+  stderrOnlyErrors?: boolean;
+  noColorClean?: boolean;
+  columns?: number;
+}
+
 export interface RecurSpec {
   source?: "output" | "structured" | "explicit";
   format?: "json" | "text";
   extract?: ExtractSpec;
+  structured?: StructuredErrorSpec;
   placeholders?: Record<string, string>;
   onUnboundPlaceholder?: "fail" | "ignore";
   steps?: StepSpec[];
@@ -112,6 +129,7 @@ export interface RecoveryCase {
   recovery?: RecurSpec;
   verify?: VerifySpec;
   safety?: SafetySpec;
+  hygiene?: AgentHygieneSpec;
 }
 
 export type BackendRuntime = "local" | "docker" | "podman";

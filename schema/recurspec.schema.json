@@ -743,6 +743,36 @@
                   "text"
                 ]
               },
+              "structured": {
+                "description": "Structured JSON error contract field mappings and assertions.",
+                "type": "object",
+                "properties": {
+                  "nextField": {
+                    "description": "Dot-path field containing the next recovery command.",
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "retryableField": {
+                    "description": "Dot-path field containing a boolean retryable flag.",
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "userActionRequiredField": {
+                    "description": "Dot-path field containing a boolean userActionRequired flag.",
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "expectRetryable": {
+                    "description": "Assert that the error reports retryable and retrying succeeds.",
+                    "type": "boolean"
+                  },
+                  "stdoutClean": {
+                    "description": "Assert stdout stays empty for stderr JSON errors, or strictly valid JSON for stdout JSON errors.",
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              },
               "extract": {
                 "description": "Recovery command extraction options.",
                 "type": "object",
@@ -1213,6 +1243,35 @@
                 "type": "boolean"
               }
             }
+          },
+          "hygiene": {
+            "description": "Opt-in non-TTY and copy-paste agent-readiness hygiene checks.",
+            "type": "object",
+            "properties": {
+              "copyPasteSafe": {
+                "description": "Check commands under deterministic COLUMNS width for wrapping/chrome.",
+                "type": "boolean"
+              },
+              "closedStdinFailFast": {
+                "description": "Verify the CLI exits promptly non-zero when stdin is closed.",
+                "type": "boolean"
+              },
+              "stderrOnlyErrors": {
+                "description": "Assert failing commands write error output to stderr, not stdout.",
+                "type": "boolean"
+              },
+              "noColorClean": {
+                "description": "Verify NO_COLOR=1 emits zero ANSI escape sequences.",
+                "type": "boolean"
+              },
+              "columns": {
+                "description": "Terminal column width used for copyPasteSafe (default: 80).",
+                "type": "integer",
+                "minimum": 20,
+                "maximum": 400
+              }
+            },
+            "additionalProperties": false
           }
         },
         "required": [

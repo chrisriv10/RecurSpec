@@ -53141,9 +53141,24 @@ var failureSchema = external_exports.object({
   stdout: streamAssertionSchema.optional(),
   stderr: streamAssertionSchema.optional()
 });
+var structuredErrorSchema = external_exports.object({
+  nextField: external_exports.string().min(1).optional().describe("Dot-path field containing the next recovery command."),
+  retryableField: external_exports.string().min(1).optional().describe("Dot-path field containing a boolean retryable flag."),
+  userActionRequiredField: external_exports.string().min(1).optional().describe("Dot-path field containing a boolean userActionRequired flag."),
+  expectRetryable: external_exports.boolean().optional().describe("Assert that the error reports retryable and retrying succeeds."),
+  stdoutClean: external_exports.boolean().optional().describe("Assert stdout stays empty for stderr JSON errors, or strictly valid JSON for stdout JSON errors.")
+}).strict();
+var agentHygieneSchema = external_exports.object({
+  copyPasteSafe: external_exports.boolean().optional().describe("Check commands under deterministic COLUMNS width for wrapping/chrome."),
+  closedStdinFailFast: external_exports.boolean().optional().describe("Verify the CLI exits promptly non-zero when stdin is closed."),
+  stderrOnlyErrors: external_exports.boolean().optional().describe("Assert failing commands write error output to stderr, not stdout."),
+  noColorClean: external_exports.boolean().optional().describe("Verify NO_COLOR=1 emits zero ANSI escape sequences."),
+  columns: external_exports.number().int().min(20).max(400).optional().describe("Terminal column width used for copyPasteSafe (default: 80).")
+}).strict();
 var recoverySchema = external_exports.object({
   source: external_exports.enum(["output", "structured", "explicit"]).optional(),
   format: external_exports.enum(["json", "text"]).optional(),
+  structured: structuredErrorSchema.optional().describe("Structured JSON error contract field mappings and assertions."),
   extract: external_exports.object({
     mode: external_exports.enum(["command", "all"]).optional(),
     pattern: external_exports.string().min(1, "recovery.extract.pattern must be a non-empty regular expression.").refine((value) => {
@@ -53264,7 +53279,8 @@ var caseSchema = external_exports.object({
   failure: failureSchema.optional().describe("Expected initial failure assertions."),
   recovery: recoverySchema.optional().describe("How to obtain and constrain recovery commands."),
   verify: verifySchema.optional().describe("Post-recovery verification rules (retry, goal, or custom)."),
-  safety: safetySchema.optional().describe("Per-case safety policy overrides.")
+  safety: safetySchema.optional().describe("Per-case safety policy overrides."),
+  hygiene: agentHygieneSchema.optional().describe("Opt-in non-TTY and copy-paste agent-readiness hygiene checks.")
 });
 var backendLimitsSchema = external_exports.object({
   cpus: external_exports.union([
@@ -60565,7 +60581,7 @@ var ContainerBackend = class {
     const timeoutMs = step.timeout ? parseDuration(step.timeout) : options.defaultTimeoutMs;
     const workspaceDir = options.workspaceDir ?? options.cwd;
     const { mountSource, containerCwd } = await this.resolvePaths(step.cwd, options.cwd, workspaceDir);
-    const stdinInput = step.stdin ? step.stdin.join("\n") + "\n" : options.stdinLines ? options.stdinLines.join("\n") + "\n" : void 0;
+    const stdinInput = options.closeStdin ? void 0 : step.stdin ? step.stdin.join("\n") + "\n" : options.stdinLines ? options.stdinLines.join("\n") + "\n" : void 0;
     const mergedEnv = filterContainerEnv({ ...options.env ?? {}, ...step.env ?? {} });
     const containerName = this.nameGenerator();
     const { args: runArgs } = buildContainerRunArgs({
@@ -60594,7 +60610,7 @@ var ContainerBackend = class {
       maxBuffer: 100 * 1024 * 1024,
       reject: false,
       stripFinalNewline: false,
-      input: stdinInput
+      ...options.closeStdin ? { stdio: ["ignore", "pipe", "pipe"] } : { input: stdinInput }
     };
     const started = Date.now();
     this.trackContainer(containerName);
@@ -60665,7 +60681,7 @@ async function runStep(step, options) {
   const timeoutMs = step.timeout ? parseDuration(step.timeout) : options.defaultTimeoutMs;
   const cwd = await resolveStepCwd(step.cwd, options.cwd);
   const started = Date.now();
-  const stdinInput = step.stdin ? step.stdin.join("\n") + "\n" : options.stdinLines ? options.stdinLines.join("\n") + "\n" : void 0;
+  const stdinInput = options.closeStdin ? void 0 : step.stdin ? step.stdin.join("\n") + "\n" : options.stdinLines ? options.stdinLines.join("\n") + "\n" : void 0;
   const execaOptions = {
     cwd,
     env: { ...options.env ?? {}, ...step.env ?? {} },
@@ -60678,7 +60694,7 @@ async function runStep(step, options) {
     maxBuffer: 100 * 1024 * 1024,
     reject: false,
     stripFinalNewline: false,
-    input: stdinInput,
+    ...options.closeStdin ? { stdio: ["ignore", "pipe", "pipe"] } : { input: stdinInput },
     shell: options.shell === true ? true : void 0
   };
   try {
@@ -60858,6 +60874,134 @@ function checkExitCode(actual, expected) {
     return actual === 0 ? { ok: true, messages: [] } : { ok: false, messages: ["Expected exit code 0, got " + actual + "."] };
   }
   return actual === expected ? { ok: true, messages: [] } : { ok: false, messages: ["Expected exit code " + expected + ", got " + actual + "."] };
+}
+
+// src/recovery/chrome.ts
+function stripAnsiLinear(text) {
+  if (!text.includes("\x1B")) return text;
+  const len = text.length;
+  let out = "";
+  let chunkStart = 0;
+  let i2 = 0;
+  while (i2 < len) {
+    if (text.charCodeAt(i2) !== 27) {
+      i2 += 1;
+      continue;
+    }
+    if (i2 > chunkStart) out += text.slice(chunkStart, i2);
+    if (i2 + 1 >= len) {
+      i2 = len;
+      chunkStart = len;
+      break;
+    }
+    const next = text.charCodeAt(i2 + 1);
+    if (next === 91) {
+      let j = i2 + 2;
+      while (j < len) {
+        const code = text.charCodeAt(j);
+        if (code >= 32 && code <= 63) {
+          j += 1;
+          continue;
+        }
+        if (code >= 64 && code <= 126) {
+          j += 1;
+        }
+        break;
+      }
+      i2 = j;
+      chunkStart = i2;
+      continue;
+    }
+    if (next === 93) {
+      let j = i2 + 2;
+      while (j < len) {
+        const code = text.charCodeAt(j);
+        if (code === 7) {
+          j += 1;
+          break;
+        }
+        if (code === 27 && j + 1 < len && text.charCodeAt(j + 1) === 92) {
+          j += 2;
+          break;
+        }
+        j += 1;
+      }
+      i2 = j;
+      chunkStart = i2;
+      continue;
+    }
+    if (next >= 64 && next <= 95) {
+      i2 += 2;
+      chunkStart = i2;
+      continue;
+    }
+    i2 += 1;
+    chunkStart = i2;
+  }
+  if (chunkStart < len) out += text.slice(chunkStart);
+  return out;
+}
+function containsAnsi(text) {
+  return text.includes("\x1B") && stripAnsiLinear(text) !== text;
+}
+var BOX_GUTTER_PREFIX = /^\s*(?:[\u2500-\u257F\u2580-\u259F\u25B6\u25B7\u25B8\u25B9\u25BA\u25BB\u2B95\u279C\u279E\u27A4]+\s*)+/;
+var BOX_GLYPH_ANY = /[\u2500-\u257F\u2580-\u259F\u25B6\u25B7\u25B8\u25B9\u25BA\u25BB\u21A9\u21B5\u23CE]/;
+var GUTTER_LABEL_PREFIX = /^(?:hint|help|tip)\s*:\s+(.+)$/i;
+var NEW_SECTION_LEAD = /^\s*(?:error|warning|note|hint|help|tip|run|try|execute|\$|>)\b/i;
+function stripDiagnosticGutter(line) {
+  const match = BOX_GUTTER_PREFIX.exec(line);
+  if (!match) return { text: line, hadChrome: false };
+  return { text: line.slice(match[0].length), hadChrome: true };
+}
+function hasBoxDrawingChrome(text) {
+  return BOX_GLYPH_ANY.test(text);
+}
+function extractGutterLabelCommand(line) {
+  const stripped = stripDiagnosticGutter(line);
+  const label = GUTTER_LABEL_PREFIX.exec(stripped.text);
+  if (!label || !label[1]) return null;
+  const labelWord = stripped.text.slice(0, stripped.text.indexOf(":")).trim().toLowerCase();
+  if (labelWord === "hint" && !stripped.hadChrome) return null;
+  return { text: label[1], hadChrome: stripped.hadChrome };
+}
+function evaluateCopyPasteSafe(output2, advice, columns = 80) {
+  const clean = stripAnsiLinear(output2).replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  const lines = clean.split("\n");
+  const issues = [];
+  for (const item of advice) {
+    if (hasBoxDrawingChrome(item.raw)) {
+      issues.push(
+        "line " + item.line + ": suggested command contains box-drawing or wrap glyphs (" + JSON.stringify(item.raw) + ")."
+      );
+    }
+    const lineIdx = item.line - 1;
+    const rawLine = lines[lineIdx] ?? "";
+    const nextRawLine = lines[lineIdx + 1];
+    if (rawLine.length >= columns - 2 && nextRawLine !== void 0) {
+      const nextStripped = stripDiagnosticGutter(nextRawLine).text.trim();
+      const currentEndsCleanly = /[`'").;:]$/.test(rawLine.trim());
+      if (nextStripped.length > 0 && !currentEndsCleanly && !NEW_SECTION_LEAD.test(nextStripped)) {
+        issues.push(
+          "line " + item.line + ": command appears hard-wrapped near column " + columns + " (" + JSON.stringify(item.raw) + ")."
+        );
+      }
+    }
+    const backticksBefore = (rawLine.match(/`/g) ?? []).length;
+    if (backticksBefore % 2 === 1 && nextRawLine !== void 0 && nextRawLine.includes("`")) {
+      issues.push(
+        "line " + item.line + ": backtick-quoted command wraps across a line break at column " + columns + "."
+      );
+    }
+    const trimmed = rawLine.trimEnd();
+    if (trimmed.endsWith("\\") || /[A-Za-z0-9]-$/.test(trimmed)) {
+      if (nextRawLine !== void 0 && stripDiagnosticGutter(nextRawLine).text.trim().length > 0) {
+        issues.push(
+          "line " + item.line + ": suggested command is split across lines with a continuation marker."
+        );
+      }
+    }
+  }
+  return { ok: issues.length === 0, issues: [...new Set(issues)] };
 }
 
 // src/util/shlex.ts
@@ -61166,8 +61310,48 @@ function harvestHintLine(line, lineNumber, hits) {
     column: Math.max(0, m.index + (offset >= 0 ? offset : 0))
   });
 }
-function harvestFromLine(line, lineNumber, hits) {
+function harvestFromLine(rawLine, lineNumber, hits) {
+  const guttered = stripDiagnosticGutter(rawLine);
+  const line = guttered.hadChrome ? guttered.text : rawLine;
   harvestHintLine(line, lineNumber, hits);
+  const gutterLabel = extractGutterLabelCommand(rawLine);
+  if (gutterLabel) {
+    const labelText = gutterLabel.text;
+    const stripped = stripWrapping(labelText);
+    const hasInlineHint = INLINE_PATTERNS.some((inline) => inline.re.test(labelText));
+    if (!hasInlineHint && stripped.length > 0 && stripped.length <= 300) {
+      const offset = rawLine.indexOf(labelText);
+      hits.push({
+        raw: stripped,
+        pattern: gutterLabel.hadChrome ? "chrome-gutter" : "help-colon",
+        confidence: 0.8,
+        line: lineNumber,
+        column: Math.max(0, offset)
+      });
+    }
+    if (hasInlineHint) {
+      for (const inline of INLINE_PATTERNS) {
+        const flags = inline.re.flags.includes("g") ? inline.re.flags : inline.re.flags + "g";
+        const re = new RegExp(inline.re.source, flags);
+        const m = re.exec(labelText);
+        if (m && m[1]) {
+          const candidate = stripWrapping(m[1]);
+          if (candidate.length > 0 && candidate.length <= 300) {
+            const offset = rawLine.indexOf(m[1]);
+            hits.push({
+              raw: candidate,
+              pattern: gutterLabel.hadChrome ? "chrome-gutter" : inline.pattern,
+              confidence: Math.max(inline.confidence, 0.85),
+              line: lineNumber,
+              column: Math.max(0, offset)
+            });
+          }
+          break;
+        }
+      }
+      return;
+    }
+  }
   for (const lead of LEAD_PATTERNS) {
     const m = lead.re.exec(line);
     if (m && m[1]) {
@@ -61231,9 +61415,8 @@ function harvestFencedBlocks(text, hits) {
     });
   }
 }
-var ANSI_PATTERN = /\u001b\[[0-9;?]*[A-Za-z]|\u001b\][^\u0007]*(?:\u0007|\u001b\\)|\u001b[@-_]/g;
 function stripAnsi(text) {
-  return text.replace(ANSI_PATTERN, "");
+  return stripAnsiLinear(text);
 }
 var CONT_LEADS = [
   { re: /^\s*run\s*:\s*$/i, pattern: "run-colon-continuation", confidence: 0.85 },
@@ -61412,6 +61595,123 @@ function extractWithCustomPattern(stdout, stderr, spec) {
   return out;
 }
 
+// src/agent/hygiene.ts
+function extractAdviceForCase(kase, stdout, stderr) {
+  if (kase.recovery?.extract?.pattern) {
+    return extractWithCustomPattern(stdout, stderr, {
+      pattern: kase.recovery.extract.pattern,
+      group: kase.recovery.extract.group
+    });
+  }
+  return extractFromStreams(stdout, stderr, {
+    mode: kase.recovery?.extract?.mode ?? "command"
+  });
+}
+async function runAgentHygieneChecks(kase, initialFailure, backend, base) {
+  const hygiene = kase.hygiene;
+  if (!hygiene) return [];
+  const details = [];
+  if (hygiene.stderrOnlyErrors) {
+    const stdoutEmpty = initialFailure.stdout.trim() === "";
+    const stderrPresent = initialFailure.stderr.trim().length > 0;
+    const ok = stdoutEmpty && stderrPresent;
+    details.push({
+      ok,
+      kind: "hygiene.stderrOnlyErrors",
+      message: ok ? "Error output was written exclusively to stderr." : !stdoutEmpty ? "Expected stdout to be empty on failure, but stdout contained output." : "Expected error output on stderr on failure, but stderr was empty."
+    });
+  }
+  if (hygiene.noColorClean) {
+    try {
+      const res = await backend.runStep(kase.run, {
+        ...base,
+        env: { ...base.env ?? {}, NO_COLOR: "1" }
+      });
+      const dirty = containsAnsi(res.stdout) || containsAnsi(res.stderr);
+      details.push({
+        ok: !dirty,
+        kind: "hygiene.noColorClean",
+        message: !dirty ? "Output remained free of ANSI escape sequences under NO_COLOR=1." : "Output still contained ANSI escape sequences when NO_COLOR=1 was set."
+      });
+    } catch (err) {
+      details.push({
+        ok: false,
+        kind: "hygiene.noColorClean",
+        message: "NO_COLOR=1 check failed to execute: " + String(err.message)
+      });
+    }
+  }
+  if (hygiene.closedStdinFailFast) {
+    const probeTimeoutMs = Math.min(base.defaultTimeoutMs, 5e3);
+    try {
+      const res = await backend.runStep(kase.run, {
+        ...base,
+        defaultTimeoutMs: probeTimeoutMs,
+        stdinLines: void 0,
+        closeStdin: true
+      });
+      if (res.timedOut) {
+        details.push({
+          ok: false,
+          kind: "hygiene.closedStdinFailFast",
+          message: "Command hung until timeout (" + probeTimeoutMs + "ms) when stdin was closed."
+        });
+      } else if (res.exitCode === null || res.exitCode === 0) {
+        details.push({
+          ok: false,
+          kind: "hygiene.closedStdinFailFast",
+          message: "Expected a prompt non-zero exit code when stdin was closed, got " + String(res.exitCode) + "."
+        });
+      } else {
+        details.push({
+          ok: true,
+          kind: "hygiene.closedStdinFailFast",
+          message: "Command exited promptly with code " + res.exitCode + " when stdin was closed."
+        });
+      }
+    } catch (err) {
+      details.push({
+        ok: false,
+        kind: "hygiene.closedStdinFailFast",
+        message: "Closed-stdin check failed to execute: " + String(err.message)
+      });
+    }
+  }
+  if (hygiene.copyPasteSafe) {
+    const columns = hygiene.columns ?? 80;
+    try {
+      const res = await backend.runStep(kase.run, {
+        ...base,
+        env: { ...base.env ?? {}, COLUMNS: String(columns) }
+      });
+      const advice = extractAdviceForCase(kase, res.stdout, res.stderr);
+      const errEval = evaluateCopyPasteSafe(
+        res.stderr,
+        advice.filter((item) => item.source === "stderr"),
+        columns
+      );
+      const outEval = evaluateCopyPasteSafe(
+        res.stdout,
+        advice.filter((item) => item.source === "stdout"),
+        columns
+      );
+      const issues = [...errEval.issues, ...outEval.issues];
+      details.push({
+        ok: issues.length === 0,
+        kind: "hygiene.copyPasteSafe",
+        message: issues.length === 0 ? "Suggested recovery commands remained copy-paste safe at COLUMNS=" + columns + "." : "Copy-paste check failed at COLUMNS=" + columns + ": " + issues.join(" ")
+      });
+    } catch (err) {
+      details.push({
+        ok: false,
+        kind: "hygiene.copyPasteSafe",
+        message: "copyPasteSafe check failed to execute: " + String(err.message)
+      });
+    }
+  }
+  return details;
+}
+
 // src/recovery/ranking.ts
 function baseName(cmd) {
   return cmd.split("/").pop()?.split("\\").pop()?.toLowerCase().replace(/\.(exe|cmd|bat)$/, "") ?? cmd;
@@ -61570,7 +61870,7 @@ function deriveRecoveryPlan(kase, failure2, options) {
     return { kind: "steps", steps: recovery.steps };
   }
   if (recovery.source === "structured" || recovery.format === "json") {
-    const structured = parseStructuredRecovery(failure2.stdout, failure2.stderr);
+    const structured = parseStructuredContract(failure2.stdout, failure2.stderr, recovery.structured).advice;
     if (structured.length > 0) {
       const ranked2 = rankCandidates(structured, {
         prefer: recovery.prefer ?? ["stderr", "stdout"],
@@ -61618,73 +61918,157 @@ function deriveRecoveryPlan(kase, failure2, options) {
   }
   return { kind: "none", all: ranked };
 }
-function parseStructuredRecovery(stdout, stderr) {
-  const out = [];
-  const streams = [
-    { text: stdout, source: "stdout" },
-    { text: stderr, source: "stderr" }
-  ];
-  for (const { text, source } of streams) {
-    const trimmed = text.trim();
-    if (!trimmed.startsWith("{")) continue;
-    let parsed;
-    try {
-      parsed = JSON.parse(trimmed);
-    } catch {
-      continue;
-    }
-    if (typeof parsed !== "object" || parsed === null) continue;
-    const recovery = parsed.recovery;
-    if (typeof recovery !== "object" || recovery === null) continue;
-    const commands = recovery.commands;
-    if (!Array.isArray(commands)) continue;
-    const ordered = recovery.sequence === true;
-    const entries = [];
-    commands.forEach((entry, idx) => {
-      if (Array.isArray(entry) && entry.length > 0 && typeof entry[0] === "string") {
-        const parts = entry.map(String);
-        const cmd = parts[0];
-        const args = parts.slice(1);
+function readJsonField(obj, fieldPath) {
+  let current = obj;
+  for (const segment of fieldPath.split(".")) {
+    if (typeof current !== "object" || current === null || Array.isArray(current)) return void 0;
+    current = current[segment];
+  }
+  return current;
+}
+function readFirstField(obj, candidates) {
+  for (const path14 of candidates) {
+    const val = readJsonField(obj, path14);
+    if (val !== void 0) return val;
+  }
+  return void 0;
+}
+function toAdviceEntries(rawCommands, source, ordered) {
+  const list = Array.isArray(rawCommands) ? rawCommands : [rawCommands];
+  const entries = [];
+  list.forEach((entry, idx) => {
+    if (typeof entry === "string") {
+      const words = splitShellWords(entry.trim());
+      if (words && words.length > 0 && typeof words[0] === "string") {
+        const [cmd, ...args] = words;
         entries.push({
           command: cmd,
           args,
-          raw: cmd + " " + args.join(" "),
+          raw: entry.trim(),
           source,
           line: 1 + idx,
           confidence: 1,
           pattern: "structured-json"
         });
-      } else if (typeof entry === "object" && entry !== null) {
-        const obj = entry;
-        if (typeof obj.command === "string") {
-          const args = Array.isArray(obj.args) ? obj.args.map(String) : [];
-          entries.push({
-            command: obj.command,
-            args,
-            raw: obj.command + " " + args.join(" "),
-            source,
-            line: 1 + idx,
-            confidence: 1,
-            pattern: "structured-json"
-          });
+      }
+    } else if (Array.isArray(entry) && entry.length > 0 && typeof entry[0] === "string") {
+      const parts = entry.map(String);
+      const cmd = parts[0];
+      const args = parts.slice(1);
+      entries.push({
+        command: cmd,
+        args,
+        raw: cmd + " " + args.join(" "),
+        source,
+        line: 1 + idx,
+        confidence: 1,
+        pattern: "structured-json"
+      });
+    } else if (typeof entry === "object" && entry !== null) {
+      const obj = entry;
+      if (typeof obj.command === "string") {
+        const args = Array.isArray(obj.args) ? obj.args.map(String) : [];
+        entries.push({
+          command: obj.command,
+          args,
+          raw: obj.command + " " + args.join(" "),
+          source,
+          line: 1 + idx,
+          confidence: 1,
+          pattern: "structured-json"
+        });
+      }
+    }
+  });
+  if (ordered && entries.length > 1) {
+    const id = source + "-structured-sequence";
+    entries.forEach((entry, index) => {
+      entry.group = {
+        id,
+        relation: "sequence",
+        evidence: 'structured recovery.commands declares "sequence": true',
+        index,
+        size: entries.length
+      };
+    });
+  }
+  return entries;
+}
+function tryParseJsonObject(text) {
+  const trimmed = text.trim();
+  if (!trimmed.startsWith("{")) return null;
+  try {
+    const parsed = JSON.parse(trimmed);
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+function tryExtractEmbeddedJsonObject(text) {
+  for (const line of text.split(/\r?\n/)) {
+    const parsed = tryParseJsonObject(line);
+    if (parsed) return parsed;
+  }
+  return null;
+}
+function parseStructuredContract(stdout, stderr, spec = {}) {
+  const result = { advice: [], stream: null };
+  const nextPaths = spec.nextField ? [spec.nextField] : ["next", "suggestion", "fix", "recovery.next", "recovery.suggestion", "recovery.fix"];
+  const retryablePaths = spec.retryableField ? [spec.retryableField] : ["retryable", "recovery.retryable"];
+  const userActionPaths = spec.userActionRequiredField ? [spec.userActionRequiredField] : ["userActionRequired", "user_action_required", "recovery.userActionRequired", "recovery.user_action_required"];
+  const streams = [
+    { text: stdout, source: "stdout" },
+    { text: stderr, source: "stderr" }
+  ];
+  for (const { text, source } of streams) {
+    const strictParsed = tryParseJsonObject(text);
+    const parsed = strictParsed ?? (spec.stdoutClean && source === "stdout" ? tryExtractEmbeddedJsonObject(text) : null);
+    if (!parsed) continue;
+    if (result.stream === null) result.stream = source;
+    if (spec.stdoutClean) {
+      if (source === "stderr") {
+        const clean = stdout.trim() === "";
+        result.stdoutCleanOk = clean;
+        result.stdoutCleanMessage = clean ? "stdout remained empty for stderr JSON error." : "Expected stdout to be empty when structured JSON error is emitted on stderr.";
+      } else {
+        const clean = strictParsed !== null;
+        result.stdoutCleanOk = clean;
+        result.stdoutCleanMessage = clean ? "stdout contained strictly valid JSON." : "Expected stdout to contain only valid JSON with no stray prose or banner text.";
+      }
+    }
+    const recovery = readJsonField(parsed, "recovery");
+    const hasLegacyCommands = typeof recovery === "object" && recovery !== null && Array.isArray(recovery.commands);
+    if (hasLegacyCommands) {
+      const ordered = recovery.sequence === true;
+      result.advice.push(
+        ...toAdviceEntries(recovery.commands, source, ordered)
+      );
+    } else {
+      const nextVal = readFirstField(parsed, nextPaths);
+      if (nextVal !== void 0) {
+        result.advice.push(...toAdviceEntries(nextVal, source, false));
+      }
+    }
+    if (result.retryable === void 0) {
+      const retryVal = readFirstField(parsed, retryablePaths);
+      if (typeof retryVal === "boolean") result.retryable = retryVal;
+    }
+    if (result.userActionRequired === void 0) {
+      const uarVal = readFirstField(parsed, userActionPaths);
+      if (typeof uarVal === "boolean") {
+        result.userActionRequired = uarVal;
+        if (uarVal) {
+          const message = readFirstField(parsed, ["message", "error", "reason", "recovery.reason"]);
+          result.userActionReason = typeof message === "string" && message.trim().length > 0 ? message.trim() : "Structured error payload requires manual user action (userActionRequired: true).";
         }
       }
-    });
-    if (ordered && entries.length > 1) {
-      const id = source + "-structured-sequence";
-      entries.forEach((entry, index) => {
-        entry.group = {
-          id,
-          relation: "sequence",
-          evidence: 'structured recovery.commands declares "sequence": true',
-          index,
-          size: entries.length
-        };
-      });
     }
-    out.push(...entries);
   }
-  return out;
+  if (spec.stdoutClean && result.stdoutCleanOk === void 0) {
+    result.stdoutCleanOk = false;
+    result.stdoutCleanMessage = "Expected structured JSON error output to verify stdoutClean, but no JSON payload was found.";
+  }
+  return result;
 }
 
 // src/safety/command-check.ts
@@ -62290,7 +62674,7 @@ async function runCase(config2, kase, ctx) {
   const workspace = await createWorkspace(slug(kase.name));
   const recoverySteps = [];
   const safetyEvaluations = [];
-  let verification = [];
+  const verification = [];
   let initialFailure = null;
   let extractedAdvice = [];
   let selectedAdvice = null;
@@ -62775,9 +63159,55 @@ async function runCase(config2, kase, ctx) {
     }
     return null;
   };
+  if (kase.hygiene) {
+    const hygieneDetails = await runAgentHygieneChecks(kase, initial, backend, base);
+    verification.push(...hygieneDetails);
+  }
+  let structuredRetryVerified = false;
+  if (kase.recovery?.source === "structured" || kase.recovery?.format === "json") {
+    const contract = parseStructuredContract(initial.stdout, initial.stderr, kase.recovery.structured);
+    if (kase.recovery.structured?.stdoutClean) {
+      verification.push({
+        ok: contract.stdoutCleanOk === true,
+        kind: "structured.stdoutClean",
+        message: contract.stdoutCleanMessage ?? "stdoutClean check completed."
+      });
+    }
+    if (contract.userActionRequired === true) {
+      const reason = contract.userActionReason ?? "Structured error payload requires manual user action (userActionRequired: true).";
+      decisionKind = "none";
+      decisionEvidence = reason;
+      failureDetail = reason;
+      return finishWithTeardown("USER_ACTION_REQUIRED");
+    }
+    if (kase.recovery.structured?.expectRetryable) {
+      if (contract.retryable === false) {
+        verification.push({
+          ok: false,
+          kind: "structured.retryable",
+          message: "Structured error reported retryable: false, expected retryable: true."
+        });
+        return finishWithTeardown("VERIFY_FAILED");
+      }
+      if (contract.retryable === void 0) {
+        verification.push({
+          ok: false,
+          kind: "structured.retryable",
+          message: "Structured error did not report a boolean retryable field (expected true)."
+        });
+        return finishWithTeardown("VERIFY_FAILED");
+      }
+      verification.push({
+        ok: true,
+        kind: "structured.retryable",
+        message: "Structured error reported retryable: true."
+      });
+      structuredRetryVerified = true;
+    }
+  }
   const plan = deriveRecoveryPlan(kase, initial, { originalCommand: kase.run.command });
   debugLog("case " + kase.name + " plan=" + plan.kind);
-  if (plan.kind === "none") {
+  if (plan.kind === "none" && !structuredRetryVerified) {
     extractedAdvice = plan.all;
     decisionKind = "none";
     decisionRanked = plan.all;
@@ -62792,7 +63222,10 @@ async function runCase(config2, kase, ctx) {
     decisionAmbiguityReason = plan.ambiguityReason;
     return finishWithTeardown("AMBIGUOUS_RECOVERY");
   }
-  if (plan.kind === "steps") {
+  if (plan.kind === "none" && structuredRetryVerified) {
+    decisionKind = "none";
+    decisionEvidence = "structured error declared retryable: true; retrying original command directly";
+  } else if (plan.kind === "steps") {
     decisionKind = "steps";
     decisionEvidence = "explicit recovery.steps declared by the contract";
     if (plan.steps.length > maxHops) {
@@ -62900,7 +63333,7 @@ async function runCase(config2, kase, ctx) {
     }
     const sequenceStatus = await runAdviceQueue(pending);
     if (sequenceStatus) return finishWithTeardown(sequenceStatus);
-  } else {
+  } else if (plan.kind === "candidate") {
     extractedAdvice = plan.all;
     selectedAdvice = plan.candidate;
     decisionKind = "single";
@@ -62909,7 +63342,7 @@ async function runCase(config2, kase, ctx) {
     const candidateStatus = await runAdviceQueue([{ advice: plan.candidate }]);
     if (candidateStatus) return finishWithTeardown(candidateStatus);
   }
-  const verify = kase.verify ?? { rerunOriginal: true, exitCode: 0 };
+  const verify = plan.kind === "none" && structuredRetryVerified && resolveCompletionMode(kase.verify) !== "retry" ? { mode: "retry", exitCode: 0 } : kase.verify ?? { rerunOriginal: true, exitCode: 0 };
   let verifyOutcome;
   try {
     verifyOutcome = await verifyCompletion(verify, {
@@ -62923,7 +63356,7 @@ async function runCase(config2, kase, ctx) {
     await runHooks(config2.afterEach, "afterEach");
     return finish("INTERNAL_ERROR");
   }
-  verification = verifyOutcome.details;
+  verification.push(...verifyOutcome.details);
   const rerun = verifyOutcome.rerun;
   if (mode === "retry" && rerun) {
     graph.addNode("verification", "retry " + displayCommand(rerun.command, rerun.args) + " -> exit " + String(rerun.exitCode));
@@ -63296,6 +63729,8 @@ function renderMarkdown(result) {
       recovery = c3.status + " after `" + chain + "`: " + candidates.join(", ") + extra + evidence;
     } else if (c3.status === "UNBOUND_PLACEHOLDER" && c3.unboundPlaceholders && c3.unboundPlaceholders.length > 0) {
       recovery = c3.status + " after `" + chain + "`: " + c3.unboundPlaceholders.join(", ");
+    } else if (c3.status === "USER_ACTION_REQUIRED" && c3.failureDetail) {
+      recovery = c3.status + " after `" + chain + "`: " + c3.failureDetail;
     } else {
       recovery = c3.status + " after `" + chain + "`";
     }
@@ -63458,6 +63893,8 @@ function humanDetail(c3) {
       return "BLOCKED RECOVERY COMMAND\n" + (c3.blockedReason ?? "Blocked by safety policy.");
     case "UNBOUND_PLACEHOLDER":
       return "UNBOUND PLACEHOLDER\n" + (c3.failureDetail ?? "Recovery command contains unbound placeholder(s).");
+    case "USER_ACTION_REQUIRED":
+      return "USER ACTION REQUIRED\n" + (c3.failureDetail ?? "Structured error requires manual user action.");
     case "RECOVERY_COMMAND_FAILED":
       return "The recovery command ran but failed.\n" + (c3.failureDetail ?? "");
     case "PARTIAL_RECOVERY":

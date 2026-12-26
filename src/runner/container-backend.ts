@@ -315,11 +315,13 @@ export class ContainerBackend implements ExecutionBackend {
     const timeoutMs = step.timeout ? parseDuration(step.timeout) : options.defaultTimeoutMs;
     const workspaceDir = options.workspaceDir ?? options.cwd;
     const { mountSource, containerCwd } = await this.resolvePaths(step.cwd, options.cwd, workspaceDir);
-    const stdinInput = step.stdin
-      ? step.stdin.join("\n") + "\n"
-      : options.stdinLines
-        ? options.stdinLines.join("\n") + "\n"
-        : undefined;
+    const stdinInput = options.closeStdin
+      ? undefined
+      : step.stdin
+        ? step.stdin.join("\n") + "\n"
+        : options.stdinLines
+          ? options.stdinLines.join("\n") + "\n"
+          : undefined;
     const mergedEnv = filterContainerEnv({ ...(options.env ?? {}), ...(step.env ?? {}) });
     const containerName = this.nameGenerator();
     const { args: runArgs } = buildContainerRunArgs({
@@ -350,7 +352,7 @@ export class ContainerBackend implements ExecutionBackend {
       maxBuffer: 100 * 1024 * 1024,
       reject: false,
       stripFinalNewline: false,
-      input: stdinInput
+      ...(options.closeStdin ? { stdio: ["ignore", "pipe", "pipe"] as const } : { input: stdinInput })
     };
 
     const started = Date.now();
