@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.4.2 (2026-12-26)
+
+### Fixed
+
+- Fixed negated `execute-phrase` matching (`could not execute ...`) and
+  rejected prose stopwords (`because`, `while`, `again`, `later`, `first`,
+  `instead`) in `src/recovery/extractor.ts`.
+- Filtered descriptive ``The `<cmd>` command ...`` backtick spans and bare
+  filenames / single-word identifiers from `inline-backticks` extraction;
+  `examples/real-world/uv/` (`uv-missing-pyproject`) now returns
+  `NO_RECOVERY_ADVICE` directly without `knownBroken`.
+- Added blank-line-tolerant indented continuation extraction for
+  `To ..., use` (`git push`) and `To ..., run:` (`dotnet new`) lead-ins.
+- Added a `rankCandidates` tie-breaker placing non-help fix commands above
+  `help` commands on equal confidence (`src/recovery/ranking.ts`).
+- Prevented `hygiene.copyPasteSafe` false positives on wrapped English prose
+  sentences containing inline code spans (`src/recovery/chrome.ts`).
+
 ## 0.4.1
 
 ### Security & Fixes

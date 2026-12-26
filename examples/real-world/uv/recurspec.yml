@@ -29,9 +29,7 @@ cases:
       exitCode: 0
 
   - name: uv-missing-pyproject
-    description: Known extractor limitation — backticked filename `pyproject.toml` is treated as a command
-    knownBroken: true
-    knownBrokenReason: inline-backticks extracts bare filename `pyproject.toml` as a recovery candidate
+    description: uv add without pyproject.toml offers no executable recovery command
     run:
       command: uv
       args: [add, --offline, nonexistent]

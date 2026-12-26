@@ -108,6 +108,20 @@ export interface CopyPasteEvaluation {
   issues: string[];
 }
 
+function isProseLineWithInlineSpan(rawLine: string, item: ExtractedAdvice): boolean {
+  if (item.pattern !== "inline-backticks") return false;
+  const escaped = item.raw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const inlineSpanRe = new RegExp("`" + escaped + "`");
+  const match = inlineSpanRe.exec(rawLine);
+  if (!match) return false;
+  const before = rawLine.slice(0, match.index);
+  const after = rawLine.slice(match.index + match[0].length);
+  return (
+    /\b(?:the|a|an|that|this|with|using)\s*$/i.test(before) &&
+    /^\s+[a-z]/.test(after)
+  );
+}
+
 export function evaluateCopyPasteSafe(
   output: string,
   advice: ExtractedAdvice[],
@@ -118,14 +132,20 @@ export function evaluateCopyPasteSafe(
   const issues: string[] = [];
 
   for (const item of advice) {
+    const lineIdx = item.line - 1;
+    const rawLine = lines[lineIdx] ?? "";
+    const nextRawLine = lines[lineIdx + 1];
+
+    // Descriptive prose sentences merely containing an inline code span (e.g.
+    // "The `npm ci` command can only install with an existing package-lock.json or")
+    // are not wrapped recovery commands.
+    if (isProseLineWithInlineSpan(rawLine, item)) continue;
+
     if (hasBoxDrawingChrome(item.raw)) {
       issues.push(
         "line " + item.line + ": suggested command contains box-drawing or wrap glyphs (" + JSON.stringify(item.raw) + ")."
       );
     }
-    const lineIdx = item.line - 1;
-    const rawLine = lines[lineIdx] ?? "";
-    const nextRawLine = lines[lineIdx + 1];
 
     // Hard line wrap right at or past the configured column boundary.
     if (rawLine.length >= columns - 2 && nextRawLine !== undefined) {

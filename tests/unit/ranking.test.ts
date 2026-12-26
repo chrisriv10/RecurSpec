@@ -52,6 +52,16 @@ describe("rankCandidates", () => {
     );
     expect(ranked[0]?.command).toBe("acme");
   });
+
+  it("ranks non-help fix commands above help commands on equal confidence", () => {
+    const ranked = rankCandidates([
+      advice({ command: "go", args: ["help", "vet"], confidence: 0.9, line: 2 }),
+      advice({ command: "go", args: ["tool", "vet", "help"], confidence: 0.9, line: 3 }),
+      advice({ command: "go", args: ["mod", "tidy"], confidence: 0.9, line: 4 })
+    ]);
+    expect(ranked[0]?.args).toEqual(["mod", "tidy"]);
+    expect(selectCandidate([advice({ command: "go", args: ["help", "mod", "init"], confidence: 0.9 })]).kind).toBe("single");
+  });
 });
 
 describe("selectCandidate", () => {

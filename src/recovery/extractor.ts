@@ -75,6 +75,36 @@ function harvestHintLine(line: string, lineNumber: number, hits: RawHit[]): void
   });
 }
 
+const NEGATED_EXECUTE_PREFIX =
+  /(?:could\s+not|couldn't|cannot|can't|failed\s+to|unable\s+to|not\s+able\s+to|did\s+not|didn't|never|don't|do\s+not|refused\s+to|error\s+executing|while\s+trying\s+to)\s*$/i;
+const DESCRIPTIVE_BACKTICK_BEFORE = /\bthe\s*$/i;
+const DESCRIPTIVE_BACKTICK_AFTER =
+  /^\s+(?:command|option|flag|subcommand|file|directory|setting|variable|key|value|field|argument|parameter)\b/i;
+const BARE_FILENAME_EXT =
+  /\.(?:toml|lock|json|ya?ml|txt|md|py|mjs|cjs|jsx?|tsx?|rs|go|csproj|sln|xml|ini|cfg|conf|env|log|csv|sh|ps1|bat|cmd)$/i;
+
+function isNegatedExecute(line: string, matchIndex: number, pattern: string): boolean {
+  return pattern.startsWith("execute-") && NEGATED_EXECUTE_PREFIX.test(line.slice(0, matchIndex));
+}
+
+function isDescriptiveInlineBacktick(line: string, matchIndex: number, matchLength: number, pattern: string): boolean {
+  if (pattern !== "inline-backticks") return false;
+  return (
+    DESCRIPTIVE_BACKTICK_BEFORE.test(line.slice(0, matchIndex)) &&
+    DESCRIPTIVE_BACKTICK_AFTER.test(line.slice(matchIndex + matchLength))
+  );
+}
+
+function hasInlineHint(labelText: string): boolean {
+  return INLINE_PATTERNS.some((inline) => {
+    const m = inline.re.exec(labelText);
+    if (!m) return false;
+    if (isNegatedExecute(labelText, m.index, inline.pattern)) return false;
+    if (isDescriptiveInlineBacktick(labelText, m.index, m[0].length, inline.pattern)) return false;
+    return true;
+  });
+}
+
 function harvestFromLine(rawLine: string, lineNumber: number, hits: RawHit[]): void {
   const guttered = stripDiagnosticGutter(rawLine);
   const line = guttered.hadChrome ? guttered.text : rawLine;
@@ -83,8 +113,8 @@ function harvestFromLine(rawLine: string, lineNumber: number, hits: RawHit[]): v
   if (gutterLabel) {
     const labelText = gutterLabel.text;
     const stripped = stripWrapping(labelText);
-    const hasInlineHint = INLINE_PATTERNS.some((inline) => inline.re.test(labelText));
-    if (!hasInlineHint && stripped.length > 0 && stripped.length <= 300) {
+    const inlineMatched = hasInlineHint(labelText);
+    if (!inlineMatched && stripped.length > 0 && stripped.length <= 300) {
       const offset = rawLine.indexOf(labelText);
       hits.push({
         raw: stripped,
@@ -94,12 +124,14 @@ function harvestFromLine(rawLine: string, lineNumber: number, hits: RawHit[]): v
         column: Math.max(0, offset)
       });
     }
-    if (hasInlineHint) {
+    if (inlineMatched) {
       for (const inline of INLINE_PATTERNS) {
         const flags = inline.re.flags.includes("g") ? inline.re.flags : inline.re.flags + "g";
         const re = new RegExp(inline.re.source, flags);
         const m = re.exec(labelText);
         if (m && m[1]) {
+          if (isNegatedExecute(labelText, m.index, inline.pattern)) continue;
+          if (isDescriptiveInlineBacktick(labelText, m.index, m[0].length, inline.pattern)) continue;
           const candidate = stripWrapping(m[1]);
           if (candidate.length > 0 && candidate.length <= 300) {
             const offset = rawLine.indexOf(m[1]);
@@ -140,17 +172,22 @@ function harvestFromLine(rawLine: string, lineNumber: number, hits: RawHit[]): v
     let guard = 0;
     while ((m = re.exec(line)) !== null && guard < 10) {
       guard += 1;
-      const candidate = stripWrapping(m[1] ?? "");
-      if (candidate.length > 0 && candidate.length <= 300) {
-        const captured = m[1] ?? "";
-        const offset = m[0].indexOf(captured);
-        hits.push({
-          raw: candidate,
-          pattern: inline.pattern,
-          confidence: inline.confidence,
-          line: lineNumber,
-          column: Math.max(0, m.index + (offset >= 0 ? offset : 0))
-        });
+      if (
+        !isNegatedExecute(line, m.index, inline.pattern) &&
+        !isDescriptiveInlineBacktick(line, m.index, m[0].length, inline.pattern)
+      ) {
+        const candidate = stripWrapping(m[1] ?? "");
+        if (candidate.length > 0 && candidate.length <= 300) {
+          const captured = m[1] ?? "";
+          const offset = m[0].indexOf(captured);
+          hits.push({
+            raw: candidate,
+            pattern: inline.pattern,
+            confidence: inline.confidence,
+            line: lineNumber,
+            column: Math.max(0, m.index + (offset >= 0 ? offset : 0))
+          });
+        }
       }
       if (m[0].length === 0) re.lastIndex += 1;
       if (!inline.pattern.endsWith("-backticks")) break;
@@ -192,13 +229,15 @@ export function stripAnsi(text: string): string {
   return stripAnsiLinear(text);
 }
 
-const CONT_LEADS: Array<{ re: RegExp; pattern: string; confidence: number }> = [
+const CONT_LEADS: Array<{ re: RegExp; pattern: string; confidence: number; requireIndent?: boolean }> = [
   { re: /^\s*run\s*:\s*$/i, pattern: "run-colon-continuation", confidence: 0.85 },
   { re: /^\s*run\s*$/i, pattern: "run-continuation", confidence: 0.8 },
   { re: /^\s*try\s*:\s*$/i, pattern: "try-colon-continuation", confidence: 0.85 },
   { re: /^\s*execute\s*:\s*$/i, pattern: "execute-colon-continuation", confidence: 0.85 },
   { re: /to\s+continue,?\s+(?:run|execute)\s*:\s*$/i, pattern: "to-continue-run-continuation", confidence: 0.85 },
-  { re: /to\s+fix\s+this,?\s+run\s*:\s*$/i, pattern: "to-fix-run-continuation", confidence: 0.85 }
+  { re: /to\s+fix\s+this,?\s+run\s*:\s*$/i, pattern: "to-fix-run-continuation", confidence: 0.85 },
+  { re: /\bto\s+[^:\n]{1,120},\s*use\s*$/i, pattern: "to-use-continuation", confidence: 0.85, requireIndent: true },
+  { re: /\bto\s+[^:\n]{1,120},\s*run\s*:\s*$/i, pattern: "to-run-continuation", confidence: 0.85, requireIndent: true }
 ];
 
 function harvestContinuations(lines: string[], hits: RawHit[]): void {
@@ -211,14 +250,16 @@ function harvestContinuations(lines: string[], hits: RawHit[]): void {
     let collected = 0;
     let started = false;
     for (let j = i + 1; j < Math.min(i + 7, lines.length) && collected < 3; j++) {
-      const next = (lines[j] as string).trim();
+      const rawNext = lines[j] as string;
+      const next = rawNext.trim();
       if (next.length === 0) {
         if (started) break;
         continue;
       }
+      const indent = rawNext.search(/\S/);
+      if (lead.requireIndent && indent <= 0) break;
       started = true;
       if (next.length > 300) break;
-      const indent = (lines[j] as string).search(/\S/);
       hits.push({
         raw: next,
         pattern: lead.pattern,
@@ -254,7 +295,16 @@ function collectForStream(text: string, source: "stderr" | "stdout", options: Ex
     // A bare backtick span whose "command" is a filesystem path ("destination
     // `C:\proj`), not verb-led advice) is a path mention, not an instruction.
     // Verb-led patterns (run/try/execute/fenced) may still carry paths.
-    if (hit.pattern === "inline-backticks" && /[/\\]/.test(tokenized.command)) continue;
+    if (hit.pattern === "inline-backticks" && options.mode !== "all") {
+      if (/[/\\]/.test(tokenized.command)) continue;
+      if (tokenized.args.length === 0) {
+        // Reject bare filenames (Cargo.toml, pyproject.toml, uv.lock, ...) and
+        // single-word identifiers (os, x, proj, build) from unframed backticks.
+        if (BARE_FILENAME_EXT.test(tokenized.command) || !/^[./\\]/.test(tokenized.command)) {
+          continue;
+        }
+      }
+    }
     const key = tokenized.command + "::" + tokenized.args.join(" ");
     if (seen.has(key)) continue;
     seen.add(key);
@@ -302,6 +352,6 @@ function isPlausibleCommand(command: string): boolean {
   if (command.length > 64) return false;
   // A bare English word (modal, auxiliary, preposition, ...) after "run" is
   // prose ("run can be found in: ..."), never an executable name.
-  if (/^(and|or|the|then|with|from|this|that|your|you|run|try|use|be|is|are|was|were|been|being|has|have|had|do|does|did|can|could|should|would|may|might|must|shall|will|to|in|on|at|by|for|of|a|an|if|when|where|how|why|what|which|who|not|no|it|as|so|one|either|following)$/i.test(command)) return false;
+  if (/^(and|or|the|then|with|from|this|that|your|you|run|try|use|be|is|are|was|were|been|being|has|have|had|do|does|did|can|could|should|would|may|might|must|shall|will|to|in|on|at|by|for|of|a|an|if|when|while|where|how|why|what|which|who|not|no|it|as|so|one|either|following|because|again|later|first|instead)$/i.test(command)) return false;
   return /^[A-Za-z0-9_@.][A-Za-z0-9_@.:/\\-]*$/.test(command);
 }

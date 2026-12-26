@@ -11,12 +11,29 @@ function baseName(cmd: string): string {
   return cmd.split("/").pop()?.split("\\").pop()?.toLowerCase().replace(/\.(exe|cmd|bat)$/, "") ?? cmd;
 }
 
+function isHelpCommand(candidate: ExtractedAdvice): boolean {
+  const firstArg = (candidate.args[0] ?? "").toLowerCase();
+  const secondArg = (candidate.args[1] ?? "").toLowerCase();
+  const thirdArg = (candidate.args[2] ?? "").toLowerCase();
+  return (
+    firstArg === "help" ||
+    firstArg === "--help" ||
+    firstArg === "-h" ||
+    firstArg === "-help" ||
+    (firstArg === "tool" && (secondArg === "help" || thirdArg === "help" || thirdArg === "-help")) ||
+    candidate.args.some((arg) => arg === "--help" || arg === "-help")
+  );
+}
+
 export function rankCandidates(candidates: ExtractedAdvice[], options: RankOptions = {}): ExtractedAdvice[] {
   const prefer = options.prefer ?? ["stderr", "stdout"];
   const originalBase = options.originalCommand ? baseName(options.originalCommand) : null;
 
   return [...candidates].sort((a, b) => {
     if (b.confidence !== a.confidence) return b.confidence - a.confidence;
+    const aHelp = isHelpCommand(a) ? 1 : 0;
+    const bHelp = isHelpCommand(b) ? 1 : 0;
+    if (aHelp !== bHelp) return aHelp - bHelp;
     const aPref = prefer.indexOf(a.source);
     const bPref = prefer.indexOf(b.source);
     if (aPref !== bPref) return aPref - bPref;
@@ -122,6 +139,9 @@ function rankingReason(candidate: ExtractedAdvice, options: RankOptions): string
   if (candidate.source === prefer[0]) bits.push(candidate.source + " preferred");
   if (options.originalCommand && baseName(candidate.command) === baseName(options.originalCommand)) {
     bits.push("matches original CLI");
+  }
+  if (isHelpCommand(candidate)) {
+    bits.push("help command");
   }
   if (candidate.group) {
     bits.push(candidate.group.relation + " group: " + candidate.group.evidence);

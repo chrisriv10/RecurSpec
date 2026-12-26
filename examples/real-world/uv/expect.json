@@ -5,7 +5,7 @@
   "config": "recurspec.yml",
   "expected": {
     "uv-lock-check-missing": "AMBIGUOUS_RECOVERY",
-    "uv-missing-pyproject": "RECOVERY_COMMAND_FAILED",
+    "uv-missing-pyproject": "NO_RECOVERY_ADVICE",
     "uv-venv-existing": "NO_RECOVERY_ADVICE"
   }
 }

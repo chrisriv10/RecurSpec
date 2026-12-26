@@ -62942,19 +62942,30 @@ function extractGutterLabelCommand(line) {
   if (labelWord === "hint" && !stripped.hadChrome) return null;
   return { text: label[1], hadChrome: stripped.hadChrome };
 }
+function isProseLineWithInlineSpan(rawLine, item) {
+  if (item.pattern !== "inline-backticks") return false;
+  const escaped = item.raw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const inlineSpanRe = new RegExp("`" + escaped + "`");
+  const match = inlineSpanRe.exec(rawLine);
+  if (!match) return false;
+  const before = rawLine.slice(0, match.index);
+  const after = rawLine.slice(match.index + match[0].length);
+  return /\b(?:the|a|an|that|this|with|using)\s*$/i.test(before) && /^\s+[a-z]/.test(after);
+}
 function evaluateCopyPasteSafe(output2, advice, columns = 80) {
   const clean = stripAnsiLinear(output2).replace(/\r\n/g, "\n").replace(/\r/g, "\n");
   const lines = clean.split("\n");
   const issues = [];
   for (const item of advice) {
+    const lineIdx = item.line - 1;
+    const rawLine = lines[lineIdx] ?? "";
+    const nextRawLine = lines[lineIdx + 1];
+    if (isProseLineWithInlineSpan(rawLine, item)) continue;
     if (hasBoxDrawingChrome(item.raw)) {
       issues.push(
         "line " + item.line + ": suggested command contains box-drawing or wrap glyphs (" + JSON.stringify(item.raw) + ")."
       );
     }
-    const lineIdx = item.line - 1;
-    const rawLine = lines[lineIdx] ?? "";
-    const nextRawLine = lines[lineIdx + 1];
     if (rawLine.length >= columns - 2 && nextRawLine !== void 0) {
       const nextStripped = stripDiagnosticGutter(nextRawLine).text.trim();
       const currentEndsCleanly = /[`'").;:]$/.test(rawLine.trim());
@@ -63288,6 +63299,26 @@ function harvestHintLine(line, lineNumber, hits) {
     column: Math.max(0, m.index + (offset >= 0 ? offset : 0))
   });
 }
+var NEGATED_EXECUTE_PREFIX = /(?:could\s+not|couldn't|cannot|can't|failed\s+to|unable\s+to|not\s+able\s+to|did\s+not|didn't|never|don't|do\s+not|refused\s+to|error\s+executing|while\s+trying\s+to)\s*$/i;
+var DESCRIPTIVE_BACKTICK_BEFORE = /\bthe\s*$/i;
+var DESCRIPTIVE_BACKTICK_AFTER = /^\s+(?:command|option|flag|subcommand|file|directory|setting|variable|key|value|field|argument|parameter)\b/i;
+var BARE_FILENAME_EXT = /\.(?:toml|lock|json|ya?ml|txt|md|py|mjs|cjs|jsx?|tsx?|rs|go|csproj|sln|xml|ini|cfg|conf|env|log|csv|sh|ps1|bat|cmd)$/i;
+function isNegatedExecute(line, matchIndex, pattern) {
+  return pattern.startsWith("execute-") && NEGATED_EXECUTE_PREFIX.test(line.slice(0, matchIndex));
+}
+function isDescriptiveInlineBacktick(line, matchIndex, matchLength, pattern) {
+  if (pattern !== "inline-backticks") return false;
+  return DESCRIPTIVE_BACKTICK_BEFORE.test(line.slice(0, matchIndex)) && DESCRIPTIVE_BACKTICK_AFTER.test(line.slice(matchIndex + matchLength));
+}
+function hasInlineHint(labelText) {
+  return INLINE_PATTERNS.some((inline) => {
+    const m = inline.re.exec(labelText);
+    if (!m) return false;
+    if (isNegatedExecute(labelText, m.index, inline.pattern)) return false;
+    if (isDescriptiveInlineBacktick(labelText, m.index, m[0].length, inline.pattern)) return false;
+    return true;
+  });
+}
 function harvestFromLine(rawLine, lineNumber, hits) {
   const guttered = stripDiagnosticGutter(rawLine);
   const line = guttered.hadChrome ? guttered.text : rawLine;
@@ -63296,8 +63327,8 @@ function harvestFromLine(rawLine, lineNumber, hits) {
   if (gutterLabel) {
     const labelText = gutterLabel.text;
     const stripped = stripWrapping(labelText);
-    const hasInlineHint = INLINE_PATTERNS.some((inline) => inline.re.test(labelText));
-    if (!hasInlineHint && stripped.length > 0 && stripped.length <= 300) {
+    const inlineMatched = hasInlineHint(labelText);
+    if (!inlineMatched && stripped.length > 0 && stripped.length <= 300) {
       const offset = rawLine.indexOf(labelText);
       hits.push({
         raw: stripped,
@@ -63307,12 +63338,14 @@ function harvestFromLine(rawLine, lineNumber, hits) {
         column: Math.max(0, offset)
       });
     }
-    if (hasInlineHint) {
+    if (inlineMatched) {
       for (const inline of INLINE_PATTERNS) {
         const flags = inline.re.flags.includes("g") ? inline.re.flags : inline.re.flags + "g";
         const re = new RegExp(inline.re.source, flags);
         const m = re.exec(labelText);
         if (m && m[1]) {
+          if (isNegatedExecute(labelText, m.index, inline.pattern)) continue;
+          if (isDescriptiveInlineBacktick(labelText, m.index, m[0].length, inline.pattern)) continue;
           const candidate = stripWrapping(m[1]);
           if (candidate.length > 0 && candidate.length <= 300) {
             const offset = rawLine.indexOf(m[1]);
@@ -63353,17 +63386,19 @@ function harvestFromLine(rawLine, lineNumber, hits) {
     let guard = 0;
     while ((m = re.exec(line)) !== null && guard < 10) {
       guard += 1;
-      const candidate = stripWrapping(m[1] ?? "");
-      if (candidate.length > 0 && candidate.length <= 300) {
-        const captured = m[1] ?? "";
-        const offset = m[0].indexOf(captured);
-        hits.push({
-          raw: candidate,
-          pattern: inline.pattern,
-          confidence: inline.confidence,
-          line: lineNumber,
-          column: Math.max(0, m.index + (offset >= 0 ? offset : 0))
-        });
+      if (!isNegatedExecute(line, m.index, inline.pattern) && !isDescriptiveInlineBacktick(line, m.index, m[0].length, inline.pattern)) {
+        const candidate = stripWrapping(m[1] ?? "");
+        if (candidate.length > 0 && candidate.length <= 300) {
+          const captured = m[1] ?? "";
+          const offset = m[0].indexOf(captured);
+          hits.push({
+            raw: candidate,
+            pattern: inline.pattern,
+            confidence: inline.confidence,
+            line: lineNumber,
+            column: Math.max(0, m.index + (offset >= 0 ? offset : 0))
+          });
+        }
       }
       if (m[0].length === 0) re.lastIndex += 1;
       if (!inline.pattern.endsWith("-backticks")) break;
@@ -63402,7 +63437,9 @@ var CONT_LEADS = [
   { re: /^\s*try\s*:\s*$/i, pattern: "try-colon-continuation", confidence: 0.85 },
   { re: /^\s*execute\s*:\s*$/i, pattern: "execute-colon-continuation", confidence: 0.85 },
   { re: /to\s+continue,?\s+(?:run|execute)\s*:\s*$/i, pattern: "to-continue-run-continuation", confidence: 0.85 },
-  { re: /to\s+fix\s+this,?\s+run\s*:\s*$/i, pattern: "to-fix-run-continuation", confidence: 0.85 }
+  { re: /to\s+fix\s+this,?\s+run\s*:\s*$/i, pattern: "to-fix-run-continuation", confidence: 0.85 },
+  { re: /\bto\s+[^:\n]{1,120},\s*use\s*$/i, pattern: "to-use-continuation", confidence: 0.85, requireIndent: true },
+  { re: /\bto\s+[^:\n]{1,120},\s*run\s*:\s*$/i, pattern: "to-run-continuation", confidence: 0.85, requireIndent: true }
 ];
 function harvestContinuations(lines, hits) {
   for (let i2 = 0; i2 < lines.length; i2++) {
@@ -63412,14 +63449,16 @@ function harvestContinuations(lines, hits) {
     let collected = 0;
     let started = false;
     for (let j = i2 + 1; j < Math.min(i2 + 7, lines.length) && collected < 3; j++) {
-      const next = lines[j].trim();
+      const rawNext = lines[j];
+      const next = rawNext.trim();
       if (next.length === 0) {
         if (started) break;
         continue;
       }
+      const indent2 = rawNext.search(/\S/);
+      if (lead.requireIndent && indent2 <= 0) break;
       started = true;
       if (next.length > 300) break;
-      const indent2 = lines[j].search(/\S/);
       hits.push({
         raw: next,
         pattern: lead.pattern,
@@ -63446,7 +63485,14 @@ function collectForStream(text, source, options) {
     const tokenized = tokenizeCommandLine(hit.raw);
     if (!tokenized) continue;
     if (options.mode !== "all" && !isPlausibleCommand(tokenized.command)) continue;
-    if (hit.pattern === "inline-backticks" && /[/\\]/.test(tokenized.command)) continue;
+    if (hit.pattern === "inline-backticks" && options.mode !== "all") {
+      if (/[/\\]/.test(tokenized.command)) continue;
+      if (tokenized.args.length === 0) {
+        if (BARE_FILENAME_EXT.test(tokenized.command) || !/^[./\\]/.test(tokenized.command)) {
+          continue;
+        }
+      }
+    }
     const key = tokenized.command + "::" + tokenized.args.join(" ");
     if (seen.has(key)) continue;
     seen.add(key);
@@ -63478,7 +63524,7 @@ function extractFromStreams(stdout, stderr, options = {}) {
 }
 function isPlausibleCommand(command) {
   if (command.length > 64) return false;
-  if (/^(and|or|the|then|with|from|this|that|your|you|run|try|use|be|is|are|was|were|been|being|has|have|had|do|does|did|can|could|should|would|may|might|must|shall|will|to|in|on|at|by|for|of|a|an|if|when|where|how|why|what|which|who|not|no|it|as|so|one|either|following)$/i.test(command)) return false;
+  if (/^(and|or|the|then|with|from|this|that|your|you|run|try|use|be|is|are|was|were|been|being|has|have|had|do|does|did|can|could|should|would|may|might|must|shall|will|to|in|on|at|by|for|of|a|an|if|when|while|where|how|why|what|which|who|not|no|it|as|so|one|either|following|because|again|later|first|instead)$/i.test(command)) return false;
   return /^[A-Za-z0-9_@.][A-Za-z0-9_@.:/\\-]*$/.test(command);
 }
 
@@ -63694,11 +63740,20 @@ async function runAgentHygieneChecks(kase, initialFailure, backend, base) {
 function baseName(cmd) {
   return cmd.split("/").pop()?.split("\\").pop()?.toLowerCase().replace(/\.(exe|cmd|bat)$/, "") ?? cmd;
 }
+function isHelpCommand(candidate) {
+  const firstArg = (candidate.args[0] ?? "").toLowerCase();
+  const secondArg = (candidate.args[1] ?? "").toLowerCase();
+  const thirdArg = (candidate.args[2] ?? "").toLowerCase();
+  return firstArg === "help" || firstArg === "--help" || firstArg === "-h" || firstArg === "-help" || firstArg === "tool" && (secondArg === "help" || thirdArg === "help" || thirdArg === "-help") || candidate.args.some((arg) => arg === "--help" || arg === "-help");
+}
 function rankCandidates(candidates, options = {}) {
   const prefer = options.prefer ?? ["stderr", "stdout"];
   const originalBase = options.originalCommand ? baseName(options.originalCommand) : null;
   return [...candidates].sort((a2, b) => {
     if (b.confidence !== a2.confidence) return b.confidence - a2.confidence;
+    const aHelp = isHelpCommand(a2) ? 1 : 0;
+    const bHelp = isHelpCommand(b) ? 1 : 0;
+    if (aHelp !== bHelp) return aHelp - bHelp;
     const aPref = prefer.indexOf(a2.source);
     const bPref = prefer.indexOf(b.source);
     if (aPref !== bPref) return aPref - bPref;
@@ -63779,6 +63834,9 @@ function rankingReason(candidate, options) {
   if (candidate.source === prefer[0]) bits.push(candidate.source + " preferred");
   if (options.originalCommand && baseName(candidate.command) === baseName(options.originalCommand)) {
     bits.push("matches original CLI");
+  }
+  if (isHelpCommand(candidate)) {
+    bits.push("help command");
   }
   if (candidate.group) {
     bits.push(candidate.group.relation + " group: " + candidate.group.evidence);

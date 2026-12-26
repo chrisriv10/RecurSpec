@@ -124,7 +124,7 @@ The compatibility suite includes offline recovery cases from Git, Cargo, npm, pn
 | pnpm | Missing script | Correctly ignored: `help:` gutter without an executable command |
 | Go | Missing `go.mod` | Expected negative with clean stderr-only / `NO_COLOR=1` hygiene |
 | uv | `uv lock --check` (no lockfile) | Ambiguous: suggests `uv lock` or `uv sync` (optional locally) |
-| uv | Missing `pyproject.toml` | Expected negative (`knownBroken`): backticked filename extracted as a command |
+| uv | Missing `pyproject.toml` | Correctly ignored: no executable recovery command (`NO_RECOVERY_ADVICE`) |
 
 Cargo helped uncover a flaw in RecurSpec's original model. `cargo init` can complete
 the user goal even though retrying `cargo new` will still fail. That led to
@@ -203,7 +203,7 @@ backend, `safety.network: deny` remains advisory with a warning. See
 ```yaml
 - uses: actions/checkout@v4
 
-- uses: chrisriv10/RecurSpec@v0.4.1
+- uses: chrisriv10/RecurSpec@v0.4.2
   with:
     config: recurspec.yml
 ```

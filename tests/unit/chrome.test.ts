@@ -101,4 +101,19 @@ describe("evaluateCopyPasteSafe", () => {
     expect(continued.ok).toBe(false);
     expect(continued.issues.join(" ")).toContain("continuation marker");
   });
+
+  it("does not flag wrapped prose sentences containing inline code spans", () => {
+    const npmCiStderr = [
+      "npm error code EUSAGE",
+      "npm error",
+      "npm error The `npm ci` command can only install with an existing package-lock.json or",
+      "npm error npm-shrinkwrap.json with lockfileVersion >= 1. Run an install with npm@5 or"
+    ].join("\n");
+    const directProseEval = evaluateCopyPasteSafe(
+      npmCiStderr,
+      [{ command: "npm", args: ["ci"], raw: "npm ci", source: "stderr", line: 3, confidence: 0.8, pattern: "inline-backticks" }],
+      80
+    );
+    expect(directProseEval).toEqual({ ok: true, issues: [] });
+  });
 });
