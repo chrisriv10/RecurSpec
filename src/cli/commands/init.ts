@@ -57,7 +57,40 @@ cases:
         contains: "Deployed successfully"
 `;
 
-export async function initCommand(cwd: string, force: boolean): Promise<number> {
+const AGENT_SKILL = `# RecurSpec Recovery Contracts (Local Skill)
+
+Use this skill when adding or modifying CLI error messages and recovery contracts in this repository.
+
+## Workflow
+
+1. Edit \`recurspec.yml\` (keep the \`yaml-language-server\` schema modeline at line 1).
+2. Run \`recurspec validate\` to check schema and \`verify.mode\` rules.
+3. Run \`recurspec test --dry-run\` to inspect the plan before execution.
+4. Run \`recurspec explain <case> --graph\` to view the Mermaid recovery flow.
+5. Run \`recurspec test\` (exit \`0\` pass, \`1\` contract failed, \`2\` config/usage error).
+
+## Contract tips
+
+- Use \`verify.mode: retry\` when the fix removes a blocker; use \`goal\` or \`custom\` when retrying would still fail.
+- Bind template tokens with \`recovery.placeholders\` (e.g. \`"<branch>": "main"\`) so safety checks evaluate real values.
+- Add \`hygiene:\` (\`copyPasteSafe\`, \`closedStdinFailFast\`, \`stderrOnlyErrors\`, \`noColorClean\`) for agent-facing commands.
+- Track legacy failures with \`knownBroken: true\` and \`knownBrokenReason\` rather than skipping them.
+- Keep \`safety.shell: false\`, do not weaken deny-lists, and report ambiguous or missing advice honestly.
+`;
+
+export async function initCommand(cwd: string, force: boolean, options: { agentSkill?: boolean } = {}): Promise<number> {
+  if (options.agentSkill) {
+    const skillTarget = path.join(cwd, "SKILL.md");
+    if (existsSync(skillTarget) && !force) {
+      process.stderr.write(
+        "SKILL.md already exists in " + cwd + ".\nRefusing to overwrite. Re-run with --force to replace it.\n"
+      );
+      return 2;
+    }
+    await writeFile(skillTarget, AGENT_SKILL, "utf8");
+    process.stdout.write("Created " + skillTarget + ".\n");
+    return 0;
+  }
   const target = path.join(cwd, "recurspec.yml");
   if (existsSync(target) && !force) {
     process.stderr.write(

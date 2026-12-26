@@ -17,6 +17,17 @@ RecurSpec executes commands that failing tools suggest. The security model is:
    `recovery.denyCommands` refine it further.
 4. **Dangerous patterns** - `curl ... | sh`, `Invoke-Expression`, `rm -rf /`,
    and parent-traversal deletes are rejected with an explanation.
+5. **Placeholder substitution before safety checks** - `recovery.placeholders`
+   values are substituted single-pass **before** command safety and path checks
+   run, so bound `<branch>` tokens no longer trigger redirection errors while
+   hostile placeholder values (`&&`, `$(...)`, `../`, blocked binaries) are
+   still caught and blocked as `BLOCKED_RECOVERY`. Remaining unbound `<token>`
+   or `{token}` placeholders abort cleanly as `UNBOUND_PLACEHOLDER` by default.
+6. **Linear-time ANSI stripping & Mermaid/annotation escaping** - diagnostic
+   normalization strips ANSI escape sequences in a single linear $O(n)$ pass
+   (zero backtracking/ReDoS risk), Mermaid labels use single-pass entity
+   escaping with `%%` neutralization and a 450-edge cap, and GitHub Action
+   annotations sanitize workflow-command shapes via `sanitizeForLog`.
 
 Violations produce `BLOCKED_RECOVERY` with the reason - never silent execution.
 

@@ -1,0 +1,29 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/chrisriv10/RecurSpec/main/schema/recurspec.schema.json
+# Real-world Go example (tested against Go 1.27.0). Fully offline; demonstrates
+# agent-readiness hygiene checks alongside honest NO_RECOVERY_ADVICE reporting.
+version: 1
+
+defaults:
+  timeout: 60s
+
+cases:
+  - name: go-missing-mod
+    description: Go build without go.mod writes clean stderr-only diagnostics with no executable command
+    workspace:
+      write:
+        "main.go": "package main\nfunc main() {}\n"
+    run:
+      command: go
+      args: [build]
+    failure:
+      exitCode: nonzero
+      stderr:
+        contains: "go.mod file not found"
+    recovery:
+      source: output
+    hygiene:
+      stderrOnlyErrors: true
+      noColorClean: true
+    verify:
+      rerunOriginal: true
+      exitCode: 0

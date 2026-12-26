@@ -1,0 +1,8 @@
+{
+  "tool": "go",
+  "requiredBinaries": ["go"],
+  "config": "recurspec.yml",
+  "expected": {
+    "go-missing-mod": "NO_RECOVERY_ADVICE"
+  }
+}

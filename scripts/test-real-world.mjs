@@ -37,9 +37,10 @@ function displayVersion(bin, version) {
 }
 
 async function binaryVersion(name) {
+  const versionArgs = name === "go" ? ["version"] : ["--version"];
   try {
     // shell:true on Windows so .cmd shims (npm, pnpm) resolve.
-    const res = await execFileAsync(name, ["--version"], {
+    const res = await execFileAsync(name, versionArgs, {
       timeout: 60000,
       shell: process.platform === "win32"
     });
@@ -79,6 +80,7 @@ const tools = (await readdir(examplesDir, { withFileTypes: true }))
 let failures = 0;
 let ranTools = 0;
 let skippedTools = 0;
+let skippedRequiredTools = 0;
 let checkedCases = 0;
 let expectedNegatives = 0;
 const skipNotes = [];
@@ -120,7 +122,10 @@ for (const tool of tools) {
 
   if (missing.length > 0) {
     skippedTools += 1;
-    const reason = "missing required binaries: " + missing.join(", ");
+    const isOptional = manifest.optional === true;
+    if (!isOptional) skippedRequiredTools += 1;
+    const reason =
+      "missing required binaries: " + missing.join(", ") + (isOptional ? " (optional)" : "");
     skipNotes.push(tool + ": " + reason);
     console.log("SKIP " + tool + ": " + reason);
     console.log("");
@@ -189,8 +194,12 @@ if (failures > 0) {
   console.log("\nreal-world suite FAILED (" + failures + " tool(s) failed, " + skippedTools + " skipped).");
   process.exit(1);
 }
-if (requireAll && skippedTools > 0) {
-  console.log("\nreal-world suite FAILED: --require-all requires every tool, but " + skippedTools + " were skipped.");
+if (requireAll && skippedRequiredTools > 0) {
+  console.log(
+    "\nreal-world suite FAILED: --require-all requires every non-optional tool, but " +
+      skippedRequiredTools +
+      " were skipped."
+  );
   process.exit(1);
 }
 console.log("\nreal-world suite passed (" + skippedTools + " tool(s) skipped).");

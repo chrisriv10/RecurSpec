@@ -167,6 +167,13 @@ describe("recurspec CLI", () => {
       expect((await runCli(dir, ["init", "--force"])).code).toBe(0);
       const content = await readFile(path.join(dir, "recurspec.yml"), "utf8");
       expect(content).toContain("version: 1");
+
+      expect((await runCli(dir, ["init", "--agent-skill"])).code).toBe(0);
+      expect((await runCli(dir, ["init", "--agent-skill"])).code).toBe(2);
+      expect((await runCli(dir, ["init", "--agent-skill", "--force"])).code).toBe(0);
+      const skill = await readFile(path.join(dir, "SKILL.md"), "utf8");
+      expect(skill).toContain("recurspec validate");
+      expect(skill).toContain("recurspec test --dry-run");
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

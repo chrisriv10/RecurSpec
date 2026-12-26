@@ -53,6 +53,9 @@ export function validateManifest(manifest) {
   ) {
     return { ok: false, reason: "expect.json requiredBinaries must be an array of names" };
   }
+  if (manifest.optional !== undefined && typeof manifest.optional !== "boolean") {
+    return { ok: false, reason: "expect.json optional must be a boolean" };
+  }
   if (
     manifest.expected === null ||
     typeof manifest.expected !== "object" ||

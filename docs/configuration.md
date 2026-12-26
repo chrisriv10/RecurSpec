@@ -1,7 +1,10 @@
 # Configuration
 
-RecurSpec reads `recurspec.yml` (or `recurspec.yaml`) from the current directory.
-Validate without running: `recurspec validate`. Scaffold a starter file: `recurspec init`.
+RecurSpec discovers configuration in this order:
+`recurspec.yml`, `recurspec.yaml`, `recurspec.config.ts`, `recurspec.config.mjs`, `recurspec.config.js`.
+Validate without running: `recurspec validate`. Scaffold a starter file: `recurspec init` (or `recurspec init --agent-skill` for a local `SKILL.md`).
+
+For typed configs in JS/TS repos, export `defineConfig(...)` as default (or named `config`) from `recurspec.config.ts` (requires Node.js `>=22.18` native type stripping with erasable TS syntax, or `--experimental-strip-types` on earlier Node 22 releases), `recurspec.config.mjs`, or `recurspec.config.js`.
 
 ## Editor autocomplete (JSON Schema)
 
@@ -88,9 +91,11 @@ cases:
 | `timeout` | e.g. `500ms`, `10s`, `2m`. Kills the process tree on expiry. |
 | `run` | The original command: `command`, `args`, `cwd`, `env`, `stdin`, `timeout`. |
 | `failure` | Expected failure: `exitCode` (`0`, `2`, `nonzero`, `zero`) plus `stdout`/`stderr` `contains` / `notContains` / `matches` (string or list). |
-| `recovery` | `source: output | structured | explicit`, `steps`, `prefer`, `allowCommands`, `denyCommands`, `maxHops` (1-10, default 3), `format`, `extract.mode`. |
+| `recovery` | `source: output \| structured \| explicit`, `steps`, `prefer`, `allowCommands`, `denyCommands`, `maxHops` (1-10, default 3), `format`, `extract` (`mode`, `pattern`, `group`), `placeholders`, `onUnboundPlaceholder` (`fail` default \| `ignore`), `structured` (`nextField`, `retryableField`, `userActionRequiredField`, `expectRetryable`, `stdoutClean`). |
 | `verify` | `mode` (`retry` default, `goal`, `custom`), `rerunOriginal`, `exitCode`, `stdout`/`stderr`, `commands` (optional per-command `stdout`/`stderr` assertions), `files.exists` / `files.notExists`, `json` assertions. |
 | `safety` | Per-case override: `shell`, `network`, `allowedCommands`, `deniedCommands`, `allowPipes`, `allowRedirection`. |
+| `hygiene` | Opt-in non-TTY checks: `copyPasteSafe`, `closedStdinFailFast`, `stderrOnlyErrors`, `noColorClean`, `columns` (20–400, default `80`). |
+| `knownBroken` / `knownBrokenReason` | Track legacy failing contracts without failing CI exit code `1`; unexpected passes emit a warning. |
 
 ## Durations
 
@@ -200,6 +205,17 @@ See the real-world suites for complete examples of `goal` and `retry` verificati
 See [backends.md](backends.md) for `backend.runtime` (`local`, `docker`, `podman`),
 `backend.image`, resource limits (`cpus`, `memory`, `pids`), CLI/Action overrides,
 `safety.network: deny` enforcement, and the threat model.
+
+## Placeholders, custom extractors, and agent-readiness checks
+
+- **Placeholders:** `recovery.placeholders` maps literal tokens (e.g. `"<branch>": "main"`, `"{id}": "42"`, `"SCOPES": "read"`) substituted single-pass **before** safety checks run. Remaining unbound `<token>` or `{token}` tokens abort cleanly with `UNBOUND_PLACEHOLDER` when `onUnboundPlaceholder` is `"fail"` (default), or pass through untouched under `"ignore"`.
+- **Custom extractors:** `recovery.extract.pattern` compiles a deterministic regular expression (with optional named capture `group`) to extract a single candidate command from matched output.
+- **Structured JSON error contracts:** `recovery.structured` supports default lookups (`next` / `suggestion` / `fix`, `retryable`, `userActionRequired`) and custom dot-path overrides (`nextField`, `retryableField`, `userActionRequiredField`). Setting `userActionRequired: true` halts cleanly as `USER_ACTION_REQUIRED`; `expectRetryable: true` asserts `retryable: true` and verifies retrying succeeds; `stdoutClean: true` enforces empty `stdout` for stderr JSON errors or strictly valid JSON with no banner text for stdout JSON errors.
+- **Non-TTY hygiene checks:** `hygiene` validates `copyPasteSafe` (at `COLUMNS=columns`, default `80`, flagging wrapped commands and box-drawing chrome), `closedStdinFailFast` (`stdio: ["ignore", "pipe", "pipe"]` exits promptly non-zero), `stderrOnlyErrors`, and `noColorClean` (`NO_COLOR=1` emits zero ANSI sequences).
+
+## `knownBroken` tracking
+
+Set `knownBroken: true` (and optional `knownBrokenReason: "issue-42"`) on legacy failing contracts to preserve their true failure status in JSON/JUnit/Markdown while excluding them from blocking CI exit code `1`. If a `knownBroken` case passes, RecurSpec emits an unexpected-pass warning and increments `summary.unexpectedPasses`.
 
 ## Dry-run planning (`--dry-run`)
 

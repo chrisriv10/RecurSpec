@@ -1,0 +1,64 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/chrisriv10/RecurSpec/main/schema/recurspec.schema.json
+# Real-world uv example (tested locally against uv 0.12.3). Marked optional in
+# expect.json because uv is not preinstalled on default GitHub-hosted runners.
+version: 1
+
+defaults:
+  timeout: 60s
+
+cases:
+  - name: uv-lock-check-missing
+    description: uv lock --offline --check suggests two alternative commands (ambiguous recovery)
+    workspace:
+      write:
+        "pyproject.toml": "[project]\nname = \"demo\"\nversion = \"0.1.0\"\nrequires-python = \">=3.10\"\n"
+    run:
+      command: uv
+      args: [lock, --offline, --check]
+    failure:
+      exitCode: 2
+      stderr:
+        contains: "Unable to find lockfile"
+    recovery:
+      source: output
+    hygiene:
+      stderrOnlyErrors: true
+      noColorClean: true
+    verify:
+      rerunOriginal: true
+      exitCode: 0
+
+  - name: uv-missing-pyproject
+    description: Known extractor limitation — backticked filename `pyproject.toml` is treated as a command
+    knownBroken: true
+    knownBrokenReason: inline-backticks extracts bare filename `pyproject.toml` as a recovery candidate
+    run:
+      command: uv
+      args: [add, --offline, nonexistent]
+    failure:
+      exitCode: 2
+      stderr:
+        contains: "pyproject.toml"
+    recovery:
+      source: output
+    verify:
+      rerunOriginal: true
+      exitCode: 0
+
+  - name: uv-venv-existing
+    description: uv venv against an existing .venv gives a flag hint without a runnable command
+    setup:
+      - command: uv
+        args: [venv]
+    run:
+      command: uv
+      args: [venv]
+    failure:
+      exitCode: 2
+      stderr:
+        contains: "already exists"
+    recovery:
+      source: output
+    verify:
+      rerunOriginal: true
+      exitCode: 0

@@ -20,13 +20,45 @@ const result: RunResult = await runRecurSpec({
 if (result.summary.failed > 0) process.exit(1);
 ```
 
+`defineConfig` is a typed identity helper for `recurspec.config.{ts,mjs,js}` files:
+
+```ts
+import { defineConfig } from "recurspec";
+
+export default defineConfig({
+  version: 1,
+  cases: [{ name: "my-case", run: { command: "acme", args: ["deploy"] } }]
+});
+```
+
 `selectCases` lists and filters contracts without running them, and
 `resolveCompletionMode` reports whether a contract verifies by `retry`,
-`goal`, or `custom` proof. Everything else (`CaseResult`, `RunResult`,
-`RecurSpecConfig`, `VerifyCommandSpec`, `BackendRuntime`, `BackendLimits`,
-`BackendSpec`, `ExecutionBackend`, `ResolvedBackendConfig`,
-`SafetyEvaluation`, ...) is exported as types only; internal parser and runner
-helpers are deliberately not public.
+`goal`, or `custom` proof. Everything else (`CaseResult`, `CaseSourceLocation`,
+`BaselineDiff`, `BaselineCaseChange`, `RunResult`, `RecurSpecConfig`,
+`VerifyCommandSpec`, `ExtractSpec`, `StructuredErrorSpec`, `AgentHygieneSpec`,
+`BackendRuntime`, `BackendLimits`, `BackendSpec`, `ExecutionBackend`,
+`ResolvedBackendConfig`, `SafetyEvaluation`, ...) is exported as types only;
+internal parser and runner helpers are deliberately not public.
+
+## Test runner adapters (`recurspec/vitest`, `recurspec/jest`)
+
+Optional peer-dependency subpaths register `toRecover`, `toBlockRecovery`, and
+`toHaveRecoveryStatus` (all delegating to `runRecurSpec` and redacting failure
+diffs via `maskSecrets`):
+
+```ts
+import "recurspec/vitest";
+import { expect, it } from "vitest";
+
+it("recovers from missing config", async () => {
+  await expect("./recurspec.config.ts").toRecover({ maxHops: 2 });
+});
+```
+
+For Jest, import `recurspec/jest` (or call `registerRecurSpecMatchers(expect)`
+when using `@jest/globals`).
+
+The Draft-07 JSON Schema is also exported at `recurspec/schema.json`.
 
 `CaseResult.decision` is an optional, additive diagnostic (`RecoveryDecision`):
 `kind`, optional `evidence`, optional `ambiguity_reason` (present only on

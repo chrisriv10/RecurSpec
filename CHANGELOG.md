@@ -1,5 +1,48 @@
 # Changelog
 
+## 0.4.0
+
+### Added
+
+- Zero-dependency Draft-07 JSON Schema (`schema/recurspec.schema.json`, exported
+  as `recurspec/schema.json`) generated from `configSchema` via
+  `zod@4.6.7`'s `z.toJSONSchema()` (`pnpm build:schema`,
+  `node ./scripts/generate-schema.mjs --check`), `# yaml-language-server`
+  modelines on `init` and `discover --write`, editor setup docs, SchemaStore
+  submission notes (`docs/schemastore-submission.md`), and schema freshness tests.
+- Declarative `recovery.placeholders` (single-pass substitution **before**
+  safety checks so bound `<branch>` tokens execute safely while hostile values
+  remain `BLOCKED_RECOVERY`), `onUnboundPlaceholder` (`fail` default emitting
+  `UNBOUND_PLACEHOLDER` + `unboundPlaceholders`, or `ignore`), and custom
+  deterministic `recovery.extract.{pattern,group}` extractors.
+- Agent-readiness error contracts and non-TTY hygiene:
+  - Structured JSON error contract assertions (`next`/`suggestion`/`fix`,
+    `retryable`, `userActionRequired` → `USER_ACTION_REQUIRED`, custom
+    dot-path mappings, `expectRetryable`, and `stdoutClean`).
+  - Linear-time $O(n)$ ANSI stripper and diagnostic gutter normalization
+    (`hint:`, `help:`, `tip:`, `╰─▷`, `╰─▶`, Terraform `│`).
+  - Opt-in `hygiene` checks: `copyPasteSafe` (`COLUMNS=80` / configurable
+    `columns`), `closedStdinFailFast`, `stderrOnlyErrors`, and `noColorClean`.
+- Native JS/TS runner integration: `defineConfig()`, native loading for
+  `recurspec.config.{ts,mjs,js}` (YAML discovery priority preserved; clear
+  Node `<22.18` `ERR_UNKNOWN_FILE_EXTENSION` guidance), and optional peer
+  subpaths `recurspec/vitest` and `recurspec/jest` (`toRecover`,
+  `toBlockRecovery`, `toHaveRecoveryStatus`).
+- CI triage:
+  - YAML 1-indexed `caseLocations` (`CaseResult.source`) and line-mapped GitHub
+    Actions `core.error` annotations (POSIX repo-relative paths, 10-error cap,
+    overflow notice, `knownBroken` error skipping + warning on unexpected pass).
+  - Single-pass-escaped `flowchart LR` Mermaid recovery graphs (450-edge cap),
+    `recurspec explain <case> --graph`, collapsible `<details>` traces in
+    Markdown/Job Summaries, and a 950 KiB UTF-8-safe Job Summary size guard.
+  - `knownBroken` / `knownBrokenReason` (additive `summary.knownBrokenFailed`,
+    `summary.unexpectedPasses`), `--baseline <file>`, `--fail-on-regression`,
+    `--min-recovery-rate <0-100>`, and matching GitHub Action inputs.
+- Official root `SKILL.md` (<60 lines) and `recurspec init --agent-skill`.
+- Expanded offline real-world fixtures for `pnpm` (CI-required), `go`
+  (CI-required), and `uv` (`optional: true` when not preinstalled on runners),
+  plus `optional` manifest support in `scripts/test-real-world.mjs`.
+
 ## 0.3.0
 
 ### Added

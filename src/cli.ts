@@ -73,8 +73,9 @@ program
   .command("init")
   .description("Create a starter recurspec.yml")
   .option("--force", "Overwrite an existing config file")
-  .action(async (options: { force?: boolean }) => {
-    process.exitCode = await initCommand(process.cwd(), Boolean(options.force));
+  .option("--agent-skill", "Scaffold a local SKILL.md for coding agents")
+  .action(async (options: { force?: boolean; agentSkill?: boolean }) => {
+    process.exitCode = await initCommand(process.cwd(), Boolean(options.force), { agentSkill: Boolean(options.agentSkill) });
   });
 
 program

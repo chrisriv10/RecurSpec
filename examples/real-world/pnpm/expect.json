@@ -1,0 +1,9 @@
+{
+  "tool": "pnpm",
+  "requiredBinaries": ["pnpm"],
+  "config": "recurspec.yml",
+  "expected": {
+    "pnpm-missing-lockfile": "PASS",
+    "pnpm-missing-script": "NO_RECOVERY_ADVICE"
+  }
+}

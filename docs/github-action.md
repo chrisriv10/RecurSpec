@@ -20,7 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: chrisriv10/RecurSpec@v0.3.0
+      - uses: chrisriv10/RecurSpec@v0.4.0
         with:
           config: recurspec.yml
 ```
@@ -47,6 +47,9 @@ see Version pinning.
 | `cpus`     | `""`            | Container CPU limit (e.g. `1` or `0.5`). Overrides config when set. |
 | `memory`   | `""`            | Container memory limit (e.g. `256m` or `1g`). Overrides config when set. |
 | `pids`     | `""`            | Container PID limit (positive integer). Overrides config when set. |
+| `baseline` | `""`            | Path to a previous JSON report for regression comparison.          |
+| `fail-on-regression` | `"false"` | Fail only on regressions relative to `baseline`. Must be `"true"`/`"false"`. |
+| `min-recovery-rate` | `""`     | Minimum recovery rate percentage (`0–100`) required to pass.       |
 
 `format` controls only the console log rendering. The summary, outputs, and
 report files are always derived from the same in-memory result, so one
@@ -84,20 +87,26 @@ The Action preserves RecurSpec exit semantics:
 Reporting (logs, summary, files, outputs) is always written before the final
 failure state is set, so a red step still leaves its evidence behind.
 
-## Job Summary
+## Job Summary & annotations
 
-Each run appends a concise summary: pass/fail/total counts plus the standard
-Markdown report table (case, status, recovery chain). Dry runs show the
-planned steps instead. Summaries reuse the product Markdown reporter, so they
-cannot drift from CLI output. Case names and diagnostics pass through the
-reporter's cell escaping, so hostile text cannot break the table.
+Each run appends a concise summary: pass/fail/total counts (plus `knownBroken`
+and unexpected-pass notes when applicable), the standard Markdown report table,
+collapsible `<details>` Mermaid recovery traces for failed/multi-hop cases, and
+baseline diffs when `baseline` is set. Summaries are UTF-8 truncated safely
+below GitHub's 1 MiB Job Summary limit (`950 KiB`).
+
+Actionable failures emit line-mapped workflow annotations via `@actions/core`
+(`file`, `startLine`) using POSIX repo-relative paths from YAML configs, capped
+at **10 error annotations per step** (overflow directs to the Job Summary).
+`knownBroken` failures skip error annotations; unexpected passes emit a
+warning annotation. All annotation messages are secret-masked and sanitized.
 
 ## Artifacts
 
 The Action writes report files but never uploads them. Upload explicitly:
 
 ```yaml
-- uses: chrisriv10/RecurSpec@v0.3.0
+- uses: chrisriv10/RecurSpec@v0.4.0
   id: recurspec
   with:
     config: recurspec.yml
@@ -117,7 +126,7 @@ The Action writes report files but never uploads them. Upload explicitly:
 Inspect recovery plans without executing anything:
 
 ```yaml
-- uses: chrisriv10/RecurSpec@v0.3.0
+- uses: chrisriv10/RecurSpec@v0.4.0
   with:
     config: recurspec.yml
     dry-run: "true"
@@ -130,7 +139,7 @@ to describe; the step fails clearly if they are combined.
 ## Filtering
 
 ```yaml
-- uses: chrisriv10/RecurSpec@v0.3.0
+- uses: chrisriv10/RecurSpec@v0.4.0
   with:
     config: recurspec.yml
     case: "deploy-before-init, expired-session"
@@ -146,7 +155,7 @@ the Action is `v0.2.0`; do not use `v0.1.0` for Action steps. Prefer exact
 release tags (or stronger, a full commit SHA) over `@main`:
 
 ```yaml
-- uses: chrisriv10/RecurSpec@v0.3.0
+- uses: chrisriv10/RecurSpec@v0.4.0
 # or, strongest:
 - uses: chrisriv10/RecurSpec@<full-commit-sha>
 ```

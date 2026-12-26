@@ -5,7 +5,7 @@
 <h1 align="center">RecurSpec</h1>
 
 <p align="center">
-  <strong>Test whether your error messages actually get users unstuck.</strong>
+  <strong>Test whether your CLI error messages actually get humans and AI agents unstuck.</strong>
 </p>
 
 <p align="center">
@@ -16,7 +16,7 @@
   <a href="https://github.com/chrisriv10/RecurSpec"><img src="https://img.shields.io/github/stars/chrisriv10/RecurSpec?style=flat-square&logo=github" alt="GitHub stars" /></a>
 </p>
 
-RecurSpec tests recovery paths in command-line tools.
+RecurSpec tests recovery paths in command-line tools for both humans and AI coding agents.
 
 When a CLI says:
 
@@ -43,13 +43,24 @@ pnpm add -D recurspec
 
 ```bash
 npx recurspec init
-# edit recurspec.yml to describe your CLI failure + recovery
+# optional: scaffold a local SKILL.md for Claude Code / Codex / Copilot CLI
+npx recurspec init --agent-skill
+# edit recurspec.yml (with JSON Schema autocomplete) or recurspec.config.ts
 npx recurspec validate
 npx recurspec test --dry-run
+npx recurspec explain <case> --graph
 npx recurspec test
 ```
 
 (With pnpm, use `pnpm exec recurspec ...`.)
+
+Prefer TypeScript? Export `defineConfig(...)` from `recurspec.config.ts` (Node.js
+22.18+ native type stripping, or `.mjs`/`.js`), or run recovery contracts
+directly inside Vitest or Jest via `recurspec/vitest` and `recurspec/jest`
+(`toRecover`, `toBlockRecovery`, `toHaveRecoveryStatus`).
+
+RecurSpec also ships an official [`SKILL.md`](SKILL.md) teaching coding agents
+how to author, validate, and run recovery contracts safely.
 
 `init` writes a starter `recurspec.yml` with a runnable Node.js example. Replace
 the `node` commands with your own CLI to test a real recovery contract:
@@ -99,7 +110,7 @@ The bundled demo (`pnpm demo`) mixes passing and deliberately broken recovery pa
 
 ## Tested with real CLIs
 
-The compatibility suite includes recovery cases from Git, Cargo, and npm.
+The compatibility suite includes offline recovery cases from Git, Cargo, npm, pnpm, Go, and uv (`uv` marked optional when not installed on a runner).
 
 | Tool | Case | Result |
 | --- | --- | --- |
@@ -109,6 +120,11 @@ The compatibility suite includes recovery cases from Git, Cargo, and npm.
 | Cargo | Existing project directory | Goal recovery: project initialized in place, parent untouched |
 | Cargo | Parent-directory `new proj` | Expected negative: advice omits the target path |
 | npm | Missing script | Correctly ignored: informational only |
+| pnpm | Missing lockfile | Goal recovery: extracted from box-drawing chrome, `pnpm-lock.yaml` created offline |
+| pnpm | Missing script | Correctly ignored: `help:` gutter without an executable command |
+| Go | Missing `go.mod` | Expected negative with clean stderr-only / `NO_COLOR=1` hygiene |
+| uv | `uv lock --check` (no lockfile) | Ambiguous: suggests `uv lock` or `uv sync` (optional locally) |
+| uv | Missing `pyproject.toml` | Expected negative (`knownBroken`): backticked filename extracted as a command |
 
 Cargo helped uncover a flaw in RecurSpec's original model. `cargo init` can complete
 the user goal even though retrying `cargo new` will still fail. That led to
@@ -130,7 +146,16 @@ RecurSpec catches cases where:
 * a command succeeds but does not fix the original problem
 * one recovery instruction leads to another error
 * recovery instructions form a loop
-* an error gives ambiguous or unsafe instructions
+* an error gives ambiguous, unbound-placeholder (`<branch>`), or unsafe instructions
+* an agent-facing CLI pollutes `stdout`, leaks ANSI under `NO_COLOR=1`, wraps suggested commands at `COLUMNS=80`, or hangs with `stdin` closed
+
+## Authoring, agent readiness, and CI triage
+
+- **Editor autocomplete (Draft-07 JSON Schema):** `schema/recurspec.schema.json` (exported as `recurspec/schema.json`), with `# yaml-language-server` modelines emitted by `init` and `discover --write`.
+- **Declarative placeholders & custom extractors:** bind `<branch>` / `{id}` tokens via `recovery.placeholders` before safety checks (remaining unbound tokens fail cleanly as `UNBOUND_PLACEHOLDER`), or supply `recovery.extract.pattern` / `group`.
+- **Agent-readiness contracts:** structured JSON error assertions (`next`/`suggestion`/`fix`, `retryable`, `userActionRequired` → `USER_ACTION_REQUIRED`, `stdoutClean`), linear-time ANSI stripping, diagnostic gutter normalization (`hint:`, `help:`, `tip:`, `╰─▷`, `╰─▶`, `│`), `COLUMNS=80` `copyPasteSafe`, and non-TTY `hygiene` checks.
+- **Native JS/TS test runner integration:** `defineConfig`, `recurspec.config.{ts,mjs,js}`, `recurspec/vitest`, and `recurspec/jest`.
+- **CI triage:** YAML line-mapped GitHub annotations (10-error cap), Mermaid `flowchart LR` traces in `explain --graph` / Markdown / Job Summaries (1 MiB guard), `knownBroken`, `--baseline` / `--fail-on-regression`, and `--min-recovery-rate`.
 
 ## Retry and goal recovery
 
@@ -173,20 +198,24 @@ backend, `safety.network: deny` remains advisory with a warning. See
 
 ## GitHub Action
 
+**No Node.js setup required in GitHub Actions** — ideal for Rust, Go, Python, and other non-JS CLIs.
+
 ```yaml
 - uses: actions/checkout@v4
 
-- uses: chrisriv10/RecurSpec@v0.3.0
+- uses: chrisriv10/RecurSpec@v0.4.0
   with:
     config: recurspec.yml
 ```
 
 Pin real workflows to an immutable release tag or commit SHA.
 
-No Node or pnpm setup needed. The step fails when contracts fail, writes a
-Job Summary, and exposes `status`, `passed`, `failed`, and `total` outputs
-plus optional JUnit/Markdown report files. See `docs/github-action.md` for
-inputs, artifacts, dry runs, filtering, and security notes.
+The step fails when actionable contracts fail (skipping `knownBroken`), emits
+line-mapped annotations (capped at 10 errors), writes a Job Summary with
+Mermaid recovery traces (capped under 1 MiB), and exposes `status`, `passed`,
+`failed`, and `total` outputs plus optional JUnit/Markdown report files and
+baseline/recovery-rate gating. See [`docs/github-action.md`](docs/github-action.md)
+for inputs, artifacts, dry runs, filtering, and security notes.
 
 ## CI
 
@@ -195,18 +224,18 @@ inputs, artifacts, dry runs, filtering, and security notes.
 - run: pnpm exec recurspec test
 ```
 
-Exit codes: `0` all pass, `1` a contract failed, `2` config or usage error.
-JSON, JUnit, and Markdown reporters cover CI and PR comments.
+Exit codes: `0` all pass (or only `knownBroken` / non-regressing failures), `1` actionable failure or threshold breach, `2` config or usage error.
+JSON, JUnit, and Markdown (with Mermaid traces) cover CI and PR comments.
 
 ```bash
-recurspec test [--case NAME] [--tag TAG] [--format human|json|junit|markdown] [--verbose] [--fail-fast] [--seed N] [--dry-run] [--backend local|docker|podman] [--image IMAGE] [--cpus N] [--memory SIZE] [--pids N]
-recurspec validate
-recurspec init [--force]
-recurspec explain <case>
+recurspec test [--case NAME] [--tag TAG] [--format human|json|junit|markdown] [--verbose] [--fail-fast] [--seed N] [--dry-run] [--baseline FILE] [--fail-on-regression] [--min-recovery-rate 0-100] [--backend local|docker|podman] [--image IMAGE] [--cpus N] [--memory SIZE] [--pids N]
+recurspec validate [CONFIG]
+recurspec init [--force] [--agent-skill]
+recurspec explain <case> [--config PATH] [--graph]
 recurspec discover [--write]
 ```
 
-Programmatic API: `import { runRecurSpec } from "recurspec"`.
+Programmatic API: `import { defineConfig, runRecurSpec } from "recurspec"` (plus `recurspec/vitest` and `recurspec/jest`).
 
 ## Limitations
 

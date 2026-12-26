@@ -1,0 +1,42 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/chrisriv10/RecurSpec/main/schema/recurspec.schema.json
+# Real-world pnpm example (tested locally against pnpm 12.3.4; kept compatible
+# with pnpm 9.x on CI runners). Fully offline using a dependency-free package.json.
+version: 1
+
+defaults:
+  timeout: 60s
+
+cases:
+  - name: pnpm-missing-lockfile
+    description: Extracts pnpm install from box-drawing diagnostic chrome and creates pnpm-lock.yaml offline
+    workspace:
+      write:
+        "package.json": "{\"name\": \"demo\", \"version\": \"1.0.0\"}"
+    run:
+      command: pnpm
+      args: [install, --offline, --frozen-lockfile]
+    failure:
+      exitCode: nonzero
+    recovery:
+      source: output
+    verify:
+      mode: goal
+      files:
+        exists:
+          - pnpm-lock.yaml
+
+  - name: pnpm-missing-script
+    description: Missing script error with help gutter offers no executable recovery command
+    workspace:
+      write:
+        "package.json": "{\"name\": \"demo\", \"version\": \"1.0.0\", \"scripts\": {}}"
+    run:
+      command: pnpm
+      args: [run, missing]
+    failure:
+      exitCode: nonzero
+    recovery:
+      source: output
+    verify:
+      rerunOriginal: true
+      exitCode: 0
