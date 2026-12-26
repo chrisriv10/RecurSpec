@@ -2,7 +2,8 @@ import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 
-const STARTER = `# RecurSpec starter configuration.
+const STARTER = `# yaml-language-server: $schema=https://raw.githubusercontent.com/chrisriv10/RecurSpec/main/schema/recurspec.schema.json
+# RecurSpec starter configuration.
 # This example runs as-is with only Node.js: it fails on purpose, follows
 # the printed advice, and verifies recovery. Replace the \`node\` commands
 # with your own CLI to test a real recovery contract.

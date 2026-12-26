@@ -2,7 +2,8 @@ import { z } from "zod";
 
 const durationString = z
   .string()
-  .regex(/^\d+(\.\d+)?\s*(ms|s|m|h)?$/, "Expected a duration like 500ms, 10s, or 2m.");
+  .regex(/^\d+(\.\d+)?\s*(ms|s|m|h)?$/, "Expected a duration like 500ms, 10s, or 2m.")
+  .describe("Duration string such as 500ms, 10s, or 2m.");
 
 const stepSchema = z.object({
   command: z.string().min(1, "Step command must be a non-empty string."),
@@ -148,22 +149,23 @@ const caseSchema = z.object({
   name: z
     .string()
     .min(1, "Case name must be a non-empty string.")
-    .regex(/^[A-Za-z0-9][A-Za-z0-9-_:.]*$/, "Case name must be unique and use letters, numbers, -, _, : or .."),
-  description: z.string().optional(),
-  tags: z.array(z.string()).optional(),
-  workspace: workspaceSchema.optional(),
-  mutate: mutateSchema.optional(),
-  setup: z.array(stepSchema).optional(),
-  teardown: z.array(stepSchema).optional(),
-  env: z.record(z.string(), z.string()).optional(),
-  inheritEnv: z.array(z.string()).optional(),
-  secrets: z.array(z.string()).optional(),
-  timeout: durationString.optional(),
-  run: stepSchema,
-  failure: failureSchema.optional(),
-  recovery: recoverySchema.optional(),
-  verify: verifySchema.optional(),
-  safety: safetySchema.optional()
+    .regex(/^[A-Za-z0-9][A-Za-z0-9-_:.]*$/, "Case name must be unique and use letters, numbers, -, _, : or ..")
+    .describe("Unique case identifier (letters, numbers, -, _, :, or .)."),
+  description: z.string().optional().describe("Short human-readable summary of the contract."),
+  tags: z.array(z.string()).optional().describe("Tags for `--tag` filtering."),
+  workspace: workspaceSchema.optional().describe("Isolated temporary workspace setup."),
+  mutate: mutateSchema.optional().describe("Mutations applied inside the isolated workspace before running."),
+  setup: z.array(stepSchema).optional().describe("Setup steps run before the target command."),
+  teardown: z.array(stepSchema).optional().describe("Teardown steps always run after the case finishes."),
+  env: z.record(z.string(), z.string()).optional().describe("Environment variables set for this case."),
+  inheritEnv: z.array(z.string()).optional().describe("Host environment variable names inherited by this case."),
+  secrets: z.array(z.string()).optional().describe("Environment variable names whose values are masked as ***."),
+  timeout: durationString.optional().describe("Per-case command timeout."),
+  run: stepSchema.describe("Original command expected to fail."),
+  failure: failureSchema.optional().describe("Expected initial failure assertions."),
+  recovery: recoverySchema.optional().describe("How to obtain and constrain recovery commands."),
+  verify: verifySchema.optional().describe("Post-recovery verification rules (retry, goal, or custom)."),
+  safety: safetySchema.optional().describe("Per-case safety policy overrides.")
 });
 
 const backendLimitsSchema = z
@@ -194,28 +196,30 @@ const backendSchema = z
   .strict();
 
 export const configSchema = z.object({
-  version: z.literal(1, { error: "Only version: 1 is supported." }),
+  version: z.literal(1, { error: "Only version: 1 is supported." }).describe("Schema version (must be 1)."),
   defaults: z
     .object({
       timeout: durationString.optional(),
-      cwd: z.string().optional(),
-      shell: z.boolean().optional(),
-      env: z.record(z.string(), z.string()).optional()
+      cwd: z.string().optional().describe("Default working directory for steps."),
+      shell: z.boolean().optional().describe("Enable shell execution by default (not recommended)."),
+      env: z.record(z.string(), z.string()).optional().describe("Default environment variables for cases.")
     })
-    .optional(),
-  backend: backendSchema.optional(),
-  safety: safetySchema.optional(),
-  beforeAll: z.array(stepSchema).optional(),
-  afterAll: z.array(stepSchema).optional(),
-  beforeEach: z.array(stepSchema).optional(),
-  afterEach: z.array(stepSchema).optional(),
+    .optional()
+    .describe("Suite-wide defaults inherited by all cases."),
+  backend: backendSchema.optional().describe("Execution backend configuration (local, docker, or podman)."),
+  safety: safetySchema.optional().describe("Suite-wide command and network safety policy."),
+  beforeAll: z.array(stepSchema).optional().describe("Host-side steps executed once before all cases."),
+  afterAll: z.array(stepSchema).optional().describe("Host-side steps executed once after all cases."),
+  beforeEach: z.array(stepSchema).optional().describe("Steps executed before each case inside its backend."),
+  afterEach: z.array(stepSchema).optional().describe("Steps executed after each case inside its backend."),
   discover: z
     .object({
-      command: z.string().min(1),
-      args: z.array(z.string()).optional()
+      command: z.string().min(1).describe("Command to probe during experimental discovery."),
+      args: z.array(z.string()).optional().describe("Arguments passed to the discovery command.")
     })
-    .optional(),
-  cases: z.array(caseSchema).min(1, "Config must define at least one case.")
+    .optional()
+    .describe("Experimental discovery target for `recurspec discover`."),
+  cases: z.array(caseSchema).min(1, "Config must define at least one case.").describe("Recovery contract cases to run.")
 });
 
 export type ParsedConfig = z.infer<typeof configSchema>;

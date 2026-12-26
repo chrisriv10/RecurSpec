@@ -33,10 +33,12 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
-    }
+    },
+    "./schema.json": "./schema/recurspec.schema.json"
   },
   "files": [
     "dist",
+    "schema",
     "README.md",
     "LICENSE",
     "CHANGELOG.md",
@@ -44,6 +46,7 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
+    "build:schema": "node ./scripts/generate-schema.mjs",
     "build:action": "esbuild action/src/main.ts --bundle --platform=node --target=node24 --format=cjs --outfile=action/dist/index.js --log-level=warning",
     "typecheck": "tsc --noEmit && tsc --noEmit -p action/tsconfig.json",
     "lint": "eslint src tests demo action/src --max-warnings=0",
@@ -54,7 +57,7 @@
     "ci:showcase": "node ./scripts/ci-verify-showcase.mjs",
     "test:real-world": "node ./scripts/test-real-world.mjs",
     "demo:real-world": "node ./scripts/demo-real-world.mjs",
-    "prepublishOnly": "pnpm build"
+    "prepublishOnly": "pnpm build && pnpm build:schema"
   },
   "dependencies": {
     "@actions/core": "^3.0.1",

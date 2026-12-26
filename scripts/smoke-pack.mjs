@@ -86,7 +86,17 @@ try {
   const names = listTarball(tgzPath);
   console.log("tarball entries (" + names.length + "):");
   for (const n of names.slice(0, 40)) console.log("  " + n);
-  const mustHave = ["package/package.json", "package/dist/cli.js", "package/dist/index.js", "package/dist/index.d.ts", "package/README.md", "package/LICENSE", "package/CHANGELOG.md", "package/assets/logo.png"];
+  const mustHave = [
+    "package/package.json",
+    "package/dist/cli.js",
+    "package/dist/index.js",
+    "package/dist/index.d.ts",
+    "package/schema/recurspec.schema.json",
+    "package/README.md",
+    "package/LICENSE",
+    "package/CHANGELOG.md",
+    "package/assets/logo.png"
+  ];
   for (const m of mustHave) {
     if (!names.includes(m)) fail("tarball missing required entry: " + m, names.join("\n"));
   }

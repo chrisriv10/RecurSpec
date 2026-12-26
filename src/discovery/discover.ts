@@ -64,6 +64,7 @@ export function candidatesToYaml(candidates: DiscoveredCandidate[], command: str
   }));
   // Do not infer retry vs goal here; that distinction needs a maintainer.
   return (
+    "# yaml-language-server: $schema=https://raw.githubusercontent.com/chrisriv10/RecurSpec/main/schema/recurspec.schema.json\n" +
     "# Draft recovery contracts. Check whether each recovery should use\n" +
     "# mode: retry (rerun the original) or mode: goal (verify end state).\n" +
     stringifyYaml({ version: 1, cases })

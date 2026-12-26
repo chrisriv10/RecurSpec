@@ -53117,7 +53117,7 @@ function date4(params) {
 }
 
 // src/config/schema.ts
-var durationString = external_exports.string().regex(/^\d+(\.\d+)?\s*(ms|s|m|h)?$/, "Expected a duration like 500ms, 10s, or 2m.");
+var durationString = external_exports.string().regex(/^\d+(\.\d+)?\s*(ms|s|m|h)?$/, "Expected a duration like 500ms, 10s, or 2m.").describe("Duration string such as 500ms, 10s, or 2m.");
 var stepSchema = external_exports.object({
   command: external_exports.string().min(1, "Step command must be a non-empty string."),
   args: external_exports.array(external_exports.string()).optional(),
@@ -53230,22 +53230,22 @@ var safetySchema = external_exports.object({
   allowRedirection: external_exports.boolean().optional()
 });
 var caseSchema = external_exports.object({
-  name: external_exports.string().min(1, "Case name must be a non-empty string.").regex(/^[A-Za-z0-9][A-Za-z0-9-_:.]*$/, "Case name must be unique and use letters, numbers, -, _, : or .."),
-  description: external_exports.string().optional(),
-  tags: external_exports.array(external_exports.string()).optional(),
-  workspace: workspaceSchema.optional(),
-  mutate: mutateSchema.optional(),
-  setup: external_exports.array(stepSchema).optional(),
-  teardown: external_exports.array(stepSchema).optional(),
-  env: external_exports.record(external_exports.string(), external_exports.string()).optional(),
-  inheritEnv: external_exports.array(external_exports.string()).optional(),
-  secrets: external_exports.array(external_exports.string()).optional(),
-  timeout: durationString.optional(),
-  run: stepSchema,
-  failure: failureSchema.optional(),
-  recovery: recoverySchema.optional(),
-  verify: verifySchema.optional(),
-  safety: safetySchema.optional()
+  name: external_exports.string().min(1, "Case name must be a non-empty string.").regex(/^[A-Za-z0-9][A-Za-z0-9-_:.]*$/, "Case name must be unique and use letters, numbers, -, _, : or ..").describe("Unique case identifier (letters, numbers, -, _, :, or .)."),
+  description: external_exports.string().optional().describe("Short human-readable summary of the contract."),
+  tags: external_exports.array(external_exports.string()).optional().describe("Tags for `--tag` filtering."),
+  workspace: workspaceSchema.optional().describe("Isolated temporary workspace setup."),
+  mutate: mutateSchema.optional().describe("Mutations applied inside the isolated workspace before running."),
+  setup: external_exports.array(stepSchema).optional().describe("Setup steps run before the target command."),
+  teardown: external_exports.array(stepSchema).optional().describe("Teardown steps always run after the case finishes."),
+  env: external_exports.record(external_exports.string(), external_exports.string()).optional().describe("Environment variables set for this case."),
+  inheritEnv: external_exports.array(external_exports.string()).optional().describe("Host environment variable names inherited by this case."),
+  secrets: external_exports.array(external_exports.string()).optional().describe("Environment variable names whose values are masked as ***."),
+  timeout: durationString.optional().describe("Per-case command timeout."),
+  run: stepSchema.describe("Original command expected to fail."),
+  failure: failureSchema.optional().describe("Expected initial failure assertions."),
+  recovery: recoverySchema.optional().describe("How to obtain and constrain recovery commands."),
+  verify: verifySchema.optional().describe("Post-recovery verification rules (retry, goal, or custom)."),
+  safety: safetySchema.optional().describe("Per-case safety policy overrides.")
 });
 var backendLimitsSchema = external_exports.object({
   cpus: external_exports.union([
@@ -53261,24 +53261,24 @@ var backendSchema = external_exports.object({
   limits: backendLimitsSchema.optional()
 }).strict();
 var configSchema = external_exports.object({
-  version: external_exports.literal(1, { error: "Only version: 1 is supported." }),
+  version: external_exports.literal(1, { error: "Only version: 1 is supported." }).describe("Schema version (must be 1)."),
   defaults: external_exports.object({
     timeout: durationString.optional(),
-    cwd: external_exports.string().optional(),
-    shell: external_exports.boolean().optional(),
-    env: external_exports.record(external_exports.string(), external_exports.string()).optional()
-  }).optional(),
-  backend: backendSchema.optional(),
-  safety: safetySchema.optional(),
-  beforeAll: external_exports.array(stepSchema).optional(),
-  afterAll: external_exports.array(stepSchema).optional(),
-  beforeEach: external_exports.array(stepSchema).optional(),
-  afterEach: external_exports.array(stepSchema).optional(),
+    cwd: external_exports.string().optional().describe("Default working directory for steps."),
+    shell: external_exports.boolean().optional().describe("Enable shell execution by default (not recommended)."),
+    env: external_exports.record(external_exports.string(), external_exports.string()).optional().describe("Default environment variables for cases.")
+  }).optional().describe("Suite-wide defaults inherited by all cases."),
+  backend: backendSchema.optional().describe("Execution backend configuration (local, docker, or podman)."),
+  safety: safetySchema.optional().describe("Suite-wide command and network safety policy."),
+  beforeAll: external_exports.array(stepSchema).optional().describe("Host-side steps executed once before all cases."),
+  afterAll: external_exports.array(stepSchema).optional().describe("Host-side steps executed once after all cases."),
+  beforeEach: external_exports.array(stepSchema).optional().describe("Steps executed before each case inside its backend."),
+  afterEach: external_exports.array(stepSchema).optional().describe("Steps executed after each case inside its backend."),
   discover: external_exports.object({
-    command: external_exports.string().min(1),
-    args: external_exports.array(external_exports.string()).optional()
-  }).optional(),
-  cases: external_exports.array(caseSchema).min(1, "Config must define at least one case.")
+    command: external_exports.string().min(1).describe("Command to probe during experimental discovery."),
+    args: external_exports.array(external_exports.string()).optional().describe("Arguments passed to the discovery command.")
+  }).optional().describe("Experimental discovery target for `recurspec discover`."),
+  cases: external_exports.array(caseSchema).min(1, "Config must define at least one case.").describe("Recovery contract cases to run.")
 });
 function validateConfigObject(data) {
   const parsed = configSchema.safeParse(data);

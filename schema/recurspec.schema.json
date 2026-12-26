@@ -1,0 +1,1200 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/chrisriv10/RecurSpec/main/schema/recurspec.schema.json",
+  "title": "RecurSpec Configuration",
+  "description": "Configuration schema for RecurSpec recovery contract tests (recurspec.yml).",
+  "type": "object",
+  "properties": {
+    "version": {
+      "type": "number",
+      "const": 1,
+      "description": "Schema version (must be 1)."
+    },
+    "defaults": {
+      "description": "Suite-wide defaults inherited by all cases.",
+      "type": "object",
+      "properties": {
+        "timeout": {
+          "type": "string",
+          "pattern": "^\\d+(\\.\\d+)?\\s*(ms|s|m|h)?$",
+          "description": "Duration string such as 500ms, 10s, or 2m."
+        },
+        "cwd": {
+          "description": "Default working directory for steps.",
+          "type": "string"
+        },
+        "shell": {
+          "description": "Enable shell execution by default (not recommended).",
+          "type": "boolean"
+        },
+        "env": {
+          "description": "Default environment variables for cases.",
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "backend": {
+      "description": "Execution backend configuration (local, docker, or podman).",
+      "type": "object",
+      "properties": {
+        "runtime": {
+          "type": "string",
+          "enum": [
+            "local",
+            "docker",
+            "podman"
+          ]
+        },
+        "image": {
+          "type": "string",
+          "minLength": 1
+        },
+        "limits": {
+          "type": "object",
+          "properties": {
+            "cpus": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                {
+                  "type": "string",
+                  "pattern": "^\\d+(\\.\\d+)?$"
+                }
+              ]
+            },
+            "memory": {
+              "type": "string",
+              "pattern": "^\\d+(\\.\\d+)?[bkmgBKMG]?$"
+            },
+            "pids": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "safety": {
+      "description": "Suite-wide command and network safety policy.",
+      "type": "object",
+      "properties": {
+        "shell": {
+          "type": "boolean"
+        },
+        "network": {
+          "type": "string",
+          "enum": [
+            "allow",
+            "deny",
+            "warn"
+          ]
+        },
+        "allowedCommands": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "deniedCommands": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "allowPipes": {
+          "type": "boolean"
+        },
+        "allowRedirection": {
+          "type": "boolean"
+        }
+      }
+    },
+    "beforeAll": {
+      "description": "Host-side steps executed once before all cases.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "type": "string",
+            "minLength": 1
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "cwd": {
+            "type": "string"
+          },
+          "env": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "stdin": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "timeout": {
+            "type": "string",
+            "pattern": "^\\d+(\\.\\d+)?\\s*(ms|s|m|h)?$",
+            "description": "Duration string such as 500ms, 10s, or 2m."
+          }
+        },
+        "required": [
+          "command"
+        ]
+      }
+    },
+    "afterAll": {
+      "description": "Host-side steps executed once after all cases.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "type": "string",
+            "minLength": 1
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "cwd": {
+            "type": "string"
+          },
+          "env": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "stdin": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "timeout": {
+            "type": "string",
+            "pattern": "^\\d+(\\.\\d+)?\\s*(ms|s|m|h)?$",
+            "description": "Duration string such as 500ms, 10s, or 2m."
+          }
+        },
+        "required": [
+          "command"
+        ]
+      }
+    },
+    "beforeEach": {
+      "description": "Steps executed before each case inside its backend.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "type": "string",
+            "minLength": 1
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "cwd": {
+            "type": "string"
+          },
+          "env": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "stdin": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "timeout": {
+            "type": "string",
+            "pattern": "^\\d+(\\.\\d+)?\\s*(ms|s|m|h)?$",
+            "description": "Duration string such as 500ms, 10s, or 2m."
+          }
+        },
+        "required": [
+          "command"
+        ]
+      }
+    },
+    "afterEach": {
+      "description": "Steps executed after each case inside its backend.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "type": "string",
+            "minLength": 1
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "cwd": {
+            "type": "string"
+          },
+          "env": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "stdin": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "timeout": {
+            "type": "string",
+            "pattern": "^\\d+(\\.\\d+)?\\s*(ms|s|m|h)?$",
+            "description": "Duration string such as 500ms, 10s, or 2m."
+          }
+        },
+        "required": [
+          "command"
+        ]
+      }
+    },
+    "discover": {
+      "description": "Experimental discovery target for `recurspec discover`.",
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Command to probe during experimental discovery."
+        },
+        "args": {
+          "description": "Arguments passed to the discovery command.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "command"
+      ]
+    },
+    "cases": {
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9-_:.]*$",
+            "description": "Unique case identifier (letters, numbers, -, _, :, or .)."
+          },
+          "description": {
+            "description": "Short human-readable summary of the contract.",
+            "type": "string"
+          },
+          "tags": {
+            "description": "Tags for `--tag` filtering.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "workspace": {
+            "description": "Isolated temporary workspace setup.",
+            "type": "object",
+            "properties": {
+              "root": {
+                "type": "string"
+              },
+              "copy": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "remove": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "write": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "mkdir": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "preserveOnFailure": {
+                "type": "boolean"
+              },
+              "preserve": {
+                "type": "boolean"
+              }
+            }
+          },
+          "mutate": {
+            "description": "Mutations applied inside the isolated workspace before running.",
+            "type": "object",
+            "properties": {
+              "delete": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "envRemove": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "envSet": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "emptyFile": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "invalidJson": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "invalidYaml": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "readOnly": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "createDirs": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "write": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "setup": {
+            "description": "Setup steps run before the target command.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "command": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "args": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "cwd": {
+                  "type": "string"
+                },
+                "env": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                },
+                "stdin": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "timeout": {
+                  "type": "string",
+                  "pattern": "^\\d+(\\.\\d+)?\\s*(ms|s|m|h)?$",
+                  "description": "Duration string such as 500ms, 10s, or 2m."
+                }
+              },
+              "required": [
+                "command"
+              ]
+            }
+          },
+          "teardown": {
+            "description": "Teardown steps always run after the case finishes.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "command": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "args": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "cwd": {
+                  "type": "string"
+                },
+                "env": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                },
+                "stdin": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "timeout": {
+                  "type": "string",
+                  "pattern": "^\\d+(\\.\\d+)?\\s*(ms|s|m|h)?$",
+                  "description": "Duration string such as 500ms, 10s, or 2m."
+                }
+              },
+              "required": [
+                "command"
+              ]
+            }
+          },
+          "env": {
+            "description": "Environment variables set for this case.",
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "inheritEnv": {
+            "description": "Host environment variable names inherited by this case.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "secrets": {
+            "description": "Environment variable names whose values are masked as ***.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "timeout": {
+            "description": "Per-case command timeout.",
+            "type": "string",
+            "pattern": "^\\d+(\\.\\d+)?\\s*(ms|s|m|h)?$"
+          },
+          "run": {
+            "type": "object",
+            "properties": {
+              "command": {
+                "type": "string",
+                "minLength": 1
+              },
+              "args": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "cwd": {
+                "type": "string"
+              },
+              "env": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "stdin": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "timeout": {
+                "type": "string",
+                "pattern": "^\\d+(\\.\\d+)?\\s*(ms|s|m|h)?$",
+                "description": "Duration string such as 500ms, 10s, or 2m."
+              }
+            },
+            "required": [
+              "command"
+            ],
+            "description": "Original command expected to fail."
+          },
+          "failure": {
+            "description": "Expected initial failure assertions.",
+            "type": "object",
+            "properties": {
+              "exitCode": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "string",
+                    "const": "nonzero"
+                  },
+                  {
+                    "type": "string",
+                    "const": "zero"
+                  }
+                ]
+              },
+              "stdout": {
+                "type": "object",
+                "properties": {
+                  "contains": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    ]
+                  },
+                  "notContains": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    ]
+                  },
+                  "matches": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    ]
+                  }
+                }
+              },
+              "stderr": {
+                "type": "object",
+                "properties": {
+                  "contains": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    ]
+                  },
+                  "notContains": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    ]
+                  },
+                  "matches": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "recovery": {
+            "description": "How to obtain and constrain recovery commands.",
+            "type": "object",
+            "properties": {
+              "source": {
+                "type": "string",
+                "enum": [
+                  "output",
+                  "structured",
+                  "explicit"
+                ]
+              },
+              "format": {
+                "type": "string",
+                "enum": [
+                  "json",
+                  "text"
+                ]
+              },
+              "extract": {
+                "type": "object",
+                "properties": {
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "command",
+                      "all"
+                    ]
+                  }
+                }
+              },
+              "steps": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "command": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "args": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "cwd": {
+                      "type": "string"
+                    },
+                    "env": {
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string"
+                      },
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "stdin": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "timeout": {
+                      "type": "string",
+                      "pattern": "^\\d+(\\.\\d+)?\\s*(ms|s|m|h)?$",
+                      "description": "Duration string such as 500ms, 10s, or 2m."
+                    }
+                  },
+                  "required": [
+                    "command"
+                  ]
+                }
+              },
+              "prefer": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "stderr",
+                    "stdout"
+                  ]
+                }
+              },
+              "allowCommands": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "denyCommands": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "maxHops": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 10
+              }
+            }
+          },
+          "verify": {
+            "description": "Post-recovery verification rules (retry, goal, or custom).",
+            "type": "object",
+            "properties": {
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "retry",
+                  "goal",
+                  "custom"
+                ]
+              },
+              "rerunOriginal": {
+                "type": "boolean"
+              },
+              "exitCode": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "string",
+                    "const": "nonzero"
+                  },
+                  {
+                    "type": "string",
+                    "const": "zero"
+                  }
+                ]
+              },
+              "stdout": {
+                "type": "object",
+                "properties": {
+                  "contains": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    ]
+                  },
+                  "notContains": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    ]
+                  },
+                  "matches": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    ]
+                  }
+                }
+              },
+              "stderr": {
+                "type": "object",
+                "properties": {
+                  "contains": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    ]
+                  },
+                  "notContains": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    ]
+                  },
+                  "matches": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    ]
+                  }
+                }
+              },
+              "commands": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "command": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "args": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "cwd": {
+                      "type": "string"
+                    },
+                    "env": {
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string"
+                      },
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "stdin": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "timeout": {
+                      "type": "string",
+                      "pattern": "^\\d+(\\.\\d+)?\\s*(ms|s|m|h)?$",
+                      "description": "Duration string such as 500ms, 10s, or 2m."
+                    },
+                    "stdout": {
+                      "type": "object",
+                      "properties": {
+                        "contains": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          ]
+                        },
+                        "notContains": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          ]
+                        },
+                        "matches": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          ]
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "stderr": {
+                      "type": "object",
+                      "properties": {
+                        "contains": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          ]
+                        },
+                        "notContains": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          ]
+                        },
+                        "matches": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          ]
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "command"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "files": {
+                "type": "object",
+                "properties": {
+                  "exists": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "notExists": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "json": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "path": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "assertions": {
+                        "type": "object",
+                        "propertyNames": {
+                          "type": "string"
+                        },
+                        "additionalProperties": {}
+                      }
+                    },
+                    "required": [
+                      "path",
+                      "assertions"
+                    ]
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "path": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "assertions": {
+                          "type": "object",
+                          "propertyNames": {
+                            "type": "string"
+                          },
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "path",
+                        "assertions"
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "safety": {
+            "description": "Per-case safety policy overrides.",
+            "type": "object",
+            "properties": {
+              "shell": {
+                "type": "boolean"
+              },
+              "network": {
+                "type": "string",
+                "enum": [
+                  "allow",
+                  "deny",
+                  "warn"
+                ]
+              },
+              "allowedCommands": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "deniedCommands": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "allowPipes": {
+                "type": "boolean"
+              },
+              "allowRedirection": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "required": [
+          "name",
+          "run"
+        ]
+      },
+      "description": "Recovery contract cases to run."
+    }
+  },
+  "required": [
+    "version",
+    "cases"
+  ]
+}
