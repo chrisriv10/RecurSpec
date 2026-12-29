@@ -235,6 +235,8 @@ recurspec explain <case> [--config PATH] [--graph]
 recurspec discover [--write]
 ```
 
+`--seed` records a finite number in the run summary. Empty or invalid seeds cause the CLI to exit with code `2`.
+
 Programmatic API: `import { defineConfig, runRecurSpec } from "recurspec"` (plus `recurspec/vitest` and `recurspec/jest`).
 
 ## Limitations

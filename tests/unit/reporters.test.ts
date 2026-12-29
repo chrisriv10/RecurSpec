@@ -224,6 +224,19 @@ describe("reporters", () => {
     expect(text).toContain("Status: RECOVERY_DEAD_END");
   });
 
+  it.each([
+    { hops: [], median: null },
+    { hops: [2], median: 2 },
+    { hops: [3, 1, 2], median: 2 },
+    { hops: [1, 2], median: 1.5 },
+    { hops: [4, 1, 2, 3], median: 2.5 }
+  ])("summary reports median $median for passing hops $hops", ({ hops, median }) => {
+    const cases = hops.map((count) => ({ ...passing, hops: count }));
+    const { summary } = buildRunResult([...cases, failing], []);
+    expect(summary.hops.median).toBe(median);
+    expect(summary.hops.values).toEqual(hops);
+  });
+
   it("summary computes recovery rate over valid failure states only", () => {
     const invalid = stubCase({ name: "no-fail", status: "NO_FAILURE", failureMatched: false });
     const result = buildRunResult([passing, invalid], []);
