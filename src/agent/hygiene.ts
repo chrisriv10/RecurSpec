@@ -5,7 +5,7 @@ import type { BackendRunOptions, ExecutionBackend } from "../runner/backend.js";
 import type { RecoveryCase } from "../types/config.js";
 import type { ExecutedCommand, ExtractedAdvice, VerificationDetail } from "../types/result.js";
 
-function extractAdviceForCase(kase: RecoveryCase, stdout: string, stderr: string): ExtractedAdvice[] {
+export function extractAdviceForCase(kase: RecoveryCase, stdout: string, stderr: string): ExtractedAdvice[] {
   if (kase.recovery?.extract?.pattern) {
     return extractWithCustomPattern(stdout, stderr, {
       pattern: kase.recovery.extract.pattern,
