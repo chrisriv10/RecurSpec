@@ -12,7 +12,12 @@ export function buildSummary(cases: CaseResult[], seed?: number): RunSummary {
   const hopValues = cases.filter((c) => c.status === "PASS").map((c) => c.hops);
   const average = hopValues.length > 0 ? hopValues.reduce((a, b) => a + b, 0) / hopValues.length : null;
   const sorted = [...hopValues].sort((a, b) => a - b);
-  const median = sorted.length > 0 ? (sorted[Math.floor(sorted.length / 2)] as number) : null;
+  const middle = Math.floor(sorted.length / 2);
+  let median: number | null = null;
+  if (sorted.length > 0) {
+    const upper = sorted[middle] as number;
+    median = sorted.length % 2 === 0 ? ((sorted[middle - 1] as number) + upper) / 2 : upper;
+  }
   const max = hopValues.length > 0 ? Math.max(...hopValues) : 0;
 
   const durations = cases.map((c) => c.durationMs);

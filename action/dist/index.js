@@ -65444,7 +65444,12 @@ function buildSummary(cases, seed) {
   const hopValues = cases.filter((c3) => c3.status === "PASS").map((c3) => c3.hops);
   const average = hopValues.length > 0 ? hopValues.reduce((a2, b) => a2 + b, 0) / hopValues.length : null;
   const sorted = [...hopValues].sort((a2, b) => a2 - b);
-  const median = sorted.length > 0 ? sorted[Math.floor(sorted.length / 2)] : null;
+  const middle = Math.floor(sorted.length / 2);
+  let median = null;
+  if (sorted.length > 0) {
+    const upper = sorted[middle];
+    median = sorted.length % 2 === 0 ? (sorted[middle - 1] + upper) / 2 : upper;
+  }
   const max = hopValues.length > 0 ? Math.max(...hopValues) : 0;
   const durations = cases.map((c3) => c3.durationMs);
   const averageMs = durations.length > 0 ? durations.reduce((a2, b) => a2 + b, 0) / durations.length : null;
