@@ -38,30 +38,38 @@ export async function discoverCandidates(options: DiscoverOptions): Promise<Disc
         { command: options.command, args: options.args },
         { cwd: options.cwd ?? dir, env, defaultTimeoutMs: 10000 },
       );
-      if (result.exitCode !== 0) {
-        const advice = extractFromStreams(result.stdout, result.stderr);
-        if (advice.length > 0) {
-          found.push({ mutation: mutation.name, exitCode: result.exitCode, stderr: result.stderr, advice });
-        }
-      }
+      if ((result.exitCode ?? 0) === 0) continue;
+      const advice = extractFromStreams(result.stdout, result.stderr, { mode: "command" });
+      if (advice.length === 0) continue;
+      found.push({
+        mutation: mutation.name,
+        exitCode: result.exitCode,
+        stderr: result.stderr.slice(0, 500),
+        advice: advice.map((a) => ({ command: a.command, args: a.args, raw: a.raw })),
+      });
+    } catch {
+      continue;
     } finally {
-      await rm(dir, { recursive: true, force: true });
+      await rm(dir, { recursive: true, force: true }).catch(() => undefined);
     }
   }
   return found;
 }
 
-export function candidatesToYaml(candidates: DiscoveredCandidate[]): string {
-  return stringifyYaml({
-    version: 1,
-    cases: candidates.map((c, i) => ({
-      name: `discovered-${i + 1}-${c.mutation}`,
-      trigger: { command: "TODO", args: [] },
-      expect: {
-        exitCode: c.exitCode,
-        stderrIncludes: c.stderr.split("\n").find((l) => l.trim())?.trim() ?? "",
-        advice: c.advice.map((a) => ({ command: a.command, args: a.args })),
-      },
-    })),
-  });
+export function candidatesToYaml(candidates: DiscoveredCandidate[], command: string, args: string[]): string {
+  const cases = candidates.map((c) => ({
+    name: "discovered-" + c.mutation,
+    description: "Discovered draft: " + c.mutation + " (requires maintainer review)",
+    run: { command, args },
+    failure: { exitCode: "nonzero" },
+    recovery: { source: "output", extract: { mode: "command" } },
+    verify: { rerunOriginal: true, exitCode: 0 },
+  }));
+  // Do not infer retry vs goal here; that distinction needs a maintainer.
+  return (
+    "# yaml-language-server: $schema=https://raw.githubusercontent.com/chrisriv10/RecurSpec/main/schema/recurspec.schema.json\n" +
+    "# Draft recovery contracts. Check whether each recovery should use\n" +
+    "# mode: retry (rerun the original) or mode: goal (verify end state).\n" +
+    stringifyYaml({ version: 1, cases })
+  );
 }
