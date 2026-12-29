@@ -4,58 +4,51 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { discoverCandidates } from "../../src/discovery/discover.js";
 import { buildCaseEnv, buildHostEnv } from "../../src/runner/env.js";
-import { collectSecretValues, redactSecrets } from "../../src/util/secrets.js";
-import type { RecoveryCase, RecurSpecConfig } from "../../src/types/config.js";
+import { formatEnvForDisplay, maskSecrets } from "../../src/util/secrets.js";
+import type { RecurSpecConfig, RecoveryCase } from "../../src/types/config.js";
 
-const parent = {
-  PATH: "/bin",
-  HOME: "/home/test",
-  GITHUB_TOKEN: "ghp_secret",
-  OPENAI_API_KEY: "sk-secret",
-  CUSTOM: "custom",
-};
+function config(): RecurSpecConfig {
+  return { version: 1, cases: [] };
+}
 
-const config: RecurSpecConfig = { version: 1, cases: [] };
-
-function kase(over: Partial<RecoveryCase> = {}): RecoveryCase {
-  return { name: "case", run: { command: "tool" }, ...over };
+function kase(overrides: Partial<RecoveryCase> = {}): RecoveryCase {
+  return { name: "x", run: { command: "node" }, ...overrides };
 }
 
 describe("buildCaseEnv", () => {
-  it("passes only PATH/HOME by default, not secrets", () => {
-    const env = buildCaseEnv(config, kase(), parent);
-    expect(env.PATH).toBe("/bin");
-    expect(env.GITHUB_TOKEN).toBeUndefined();
-    expect(env.OPENAI_API_KEY).toBeUndefined();
-    expect(env.CUSTOM).toBeUndefined();
+  it("always passes PATH through so executables resolve", () => {
+    const env = buildCaseEnv(config(), kase(), { PATH: "/usr/bin", SECRET_X: "1" });
+    expect(env["PATH"]).toBe("/usr/bin");
+    expect(env["SECRET_X"]).toBeUndefined();
   });
 
-  it("inherits only listed vars", () => {
-    const env = buildCaseEnv(config, kase({ inheritEnv: ["CUSTOM"] }), parent);
-    expect(env.CUSTOM).toBe("custom");
-    expect(env.GITHUB_TOKEN).toBeUndefined();
+  it("inherits only explicitly listed variables", () => {
+    const env = buildCaseEnv(config(), kase({ inheritEnv: ["RS_TEST_VAR"] }), {
+      PATH: "/usr/bin",
+      RS_TEST_VAR: "yes",
+      OTHER: "no"
+    });
+    expect(env["RS_TEST_VAR"]).toBe("yes");
+    expect(env["OTHER"]).toBeUndefined();
   });
 
-  it("case env overrides defaults", () => {
-    const env = buildCaseEnv(
-      { ...config, defaults: { env: { FOO: "default" } } },
-      kase({ env: { FOO: "case" } }),
-      parent,
-    );
-    expect(env.FOO).toBe("case");
+  it("lets case env win over defaults and inherited values", () => {
+    const cfg = config();
+    cfg.defaults = { env: { A: "default", B: "default" } };
+    const env = buildCaseEnv(cfg, kase({ inheritEnv: ["A"], env: { A: "case" } }), { PATH: "p", A: "parent" });
+    expect(env["A"]).toBe("case");
+    expect(env["B"]).toBe("default");
   });
 });
 
 describe("secrets", () => {
-  it("collects secret-looking env values", () => {
-    const values = collectSecretValues({ API_KEY: "abc123", PATH: "/bin", PASSWORD: "hunter2" });
-    expect(values).toContain("abc123");
-    expect(values).toContain("hunter2");
-    expect(values).not.toContain("/bin");
+  it("masks secret values wherever they appear", () => {
+    expect(maskSecrets("tokenabc tokenabc", ["T"], { T: "tokenabc" })).toBe("*** ***");
+    expect(maskSecrets("nothing here", ["T"], { T: "tokenabc" })).toBe("nothing here");
   });
 
-  it("redacts secret values from text", () => {
-    expect(redactSecrets("token is abc123 ok", ["abc123"])).toBe("token is [REDACTED] ok");
+  it("formats env for display with secrets hidden", () => {
+    expect(formatEnvForDisplay({ A: "1", T: "s3cret" }, ["T"])).toBe("A=1 T=***");
   });
 });
 
