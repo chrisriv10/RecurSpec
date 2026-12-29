@@ -15,6 +15,11 @@ version: 1
 defaults:
   timeout: 10s
 
+# Recommended for CI and untrusted CLIs: restrict which commands recovery can run.
+# safety:
+#   allowedCommands: [node]
+#   network: deny  # enforced via --network=none on --backend docker|podman
+
 cases:
   - name: missing-project-config
     description: Placeholder example. Replace node with the CLI you want to test.
