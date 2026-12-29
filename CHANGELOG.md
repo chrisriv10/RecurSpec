@@ -1,5 +1,53 @@
 # Changelog
 
+## 0.4.3 (2026-12-29)
+
+### Security & Hardening
+
+- Hardened `ContainerBackend` (`src/runner/container-backend.ts`, #27) by
+  setting `extendEnv: false` with an explicit host client allowlist
+  (`buildContainerClientEnv`) across `preflight`, `runStep`, and
+  `forceRemoveContainer`, and stripping protected host client keys
+  (`DOCKER_HOST`, `DOCKER_CONTEXT`, `DOCKER_CONFIG`, `CONTAINER_HOST`, `HOME`,
+  `PATH`, etc.) inside `filterContainerEnv` before building `-e KEY` args.
+- Closed remaining symlink-containment gaps (#30): switched
+  `kase.workspace?.root` in `src/runner/runner.ts` to
+  `resolveInWorkspaceReal`, checked `realpath(src)` against
+  `realpath(projectDir)` unconditionally for every `workspace.copy` entry in
+  `src/runner/workspace.ts` (catching leaf symlinks, files under symlinked
+  parents like `out-link/secret.txt`, and dangling symlinks), and walked
+  ancestors / ran `resolveInWorkspaceReal` on `ENOENT`/`ENOTDIR` for relative
+  container `step.cwd`.
+- Extended `src/safety/command-check.ts` on top of #35 to unwrap wrapper
+  binaries (`env`, `nice`, `nohup`, `timeout`, `stdbuf`, `time`; blocking
+  `env -S`/`--split-string`), block `xargs` by default, and block inline eval
+  and destructive flags (`node`/`bun -e/--eval/-p/--print`,
+  `python*`/`py -c/--command`, `ruby -e/--eval`, `perl -e/-E`,
+  `php -r/--run`, `deno eval`, `find -delete/-exec/-execdir/-ok/-okdir`,
+  `curl` file-read/upload flags `-d @...`/`--data* @...`/`-F`/`-T`, and
+  `git push --force/-f/--force-with-lease`).
+- Clarified the local guardrail vs. container OS-sandbox threat model, POSIX
+  `HOME` credential-file tradeoff, and fork-PR CI guidance in `README.md`,
+  `docs/safety.md`, and `docs/github-action.md`; added a commented
+  `safety.allowedCommands` example to `recurspec init` (`src/cli/commands/init.ts`).
+
+### Fixed & Improved (Community Contributions)
+
+- Fixed even-length `summary.hops.median` calculation in
+  `src/reporting/summary.ts` (#32, fixes #24 — thanks @zakehowell).
+- Validated CLI `--seed` in `src/cli.ts` and `src/cli/commands/test.ts`,
+  rejecting empty/non-finite values with exit code `2` and the JSON error
+  envelope (#33, fixes #23 — thanks @tang94454-hub).
+- Blocked combined POSIX shell short-flag clusters (`-ec`, `-lc`, `-xc`, `-ce`)
+  and PowerShell parameter abbreviations (`-co`, `-com`, `-en`, `-enc`, `-fi`)
+  in `src/safety/command-check.ts` (#35, fixes #29 — thanks @Vuap12).
+- Surfaced `ambiguity_reason` (falling back to `evidence`) and verbose
+  `rank_reason` in `src/reporting/terminal.ts` (#36, fixes #25 — thanks
+  @sarthakshetty94).
+- Restricted `recurspec discover` probe environments to the minimal host
+  allowlist via `buildHostEnv` in `src/runner/env.ts` and
+  `src/discovery/discover.ts` (#37, fixes #28 — thanks @Vuap12).
+
 ## 0.4.2 (2026-12-26)
 
 ### Fixed

@@ -217,11 +217,39 @@ describe("reporters", () => {
     expect(renderJUnit(buildRunResult([customFailed], []))).toContain("Completion: custom (verified: false)");
   });
 
+  it("renders UTF-8 status marks and recovery arrows in the terminal", () => {
+    const recovered = stubCase({
+      name: "deploy",
+      status: "PASS",
+      recoverySteps: [
+        { command: "acme", args: ["login"], exitCode: 0, stdout: "", stderr: "", durationMs: 1, timedOut: false, cwd: "/tmp/x" }
+      ]
+    });
+    const text = renderTerminal(buildRunResult([recovered, failing], []));
+    expect(text).toContain("✓ deploy");
+    expect(text).toContain("✗ bad-case");
+    expect(text).toContain("  acme deploy → acme login → acme deploy");
+    expect(text).not.toMatch(/\u00e2(?:\u0153|\u2020)/);
+  });
+
   it("terminal output groups failures with status", () => {
     const result = buildRunResult([passing, failing], []);
     const text = renderTerminal(result, { version: "0.1.0" });
     expect(text).toContain("1 recovery contracts".replace("1", "2"));
     expect(text).toContain("Status: RECOVERY_DEAD_END");
+  });
+
+  it.each([
+    { hops: [], median: null },
+    { hops: [2], median: 2 },
+    { hops: [3, 1, 2], median: 2 },
+    { hops: [1, 2], median: 1.5 },
+    { hops: [4, 1, 2, 3], median: 2.5 }
+  ])("summary reports median $median for passing hops $hops", ({ hops, median }) => {
+    const cases = hops.map((count) => ({ ...passing, hops: count }));
+    const { summary } = buildRunResult([...cases, failing], []);
+    expect(summary.hops.median).toBe(median);
+    expect(summary.hops.values).toEqual(hops);
   });
 
   it("summary computes recovery rate over valid failure states only", () => {
@@ -230,5 +258,39 @@ describe("reporters", () => {
     expect(result.summary.recoveryRate).toBe(100);
     const empty = buildRunResult([invalid], []);
     expect(empty.summary.recoveryRate).toBeNull();
+  });
+
+  it("terminal surfaces ambiguity_reason, falls back to evidence, and shows rank_reason when verbose", () => {
+    const advice = [
+      { command: "git", args: ["checkout", "main"], raw: "git checkout main", source: "stderr", line: 2, confidence: 0.85, pattern: "hint-colon" },
+      { command: "git", args: ["switch", "main"], raw: "git switch main", source: "stderr", line: 3, confidence: 0.85, pattern: "hint-colon" }
+    ];
+    const candidate = {
+      command: "git", args: ["checkout", "main"], source: "stderr", line: 2,
+      pattern: "hint-colon", confidence: 0.85, rank: 1, selected: false,
+      reason: "confidence 0.85", rank_reason: "hint-colon, stderr line 2; confidence 0.85"
+    };
+    const withReason = stubCase({
+      name: "ambiguous-reason", status: "AMBIGUOUS_RECOVERY", extractedAdvice: advice,
+      decision: { kind: "ambiguous", evidence: "fallback evidence", ambiguity_reason: "equally confident candidates (0.85 vs 0.85)", candidates: [candidate] }
+    });
+    const text = renderTerminal(buildRunResult([withReason], []), { version: "0.1.0", verbose: true });
+    expect(text).toContain("Why execution was refused: equally confident candidates (0.85 vs 0.85).");
+    expect(text).toContain("ranking: confidence 0.85");
+    expect(text).toContain("rank_reason: hint-colon, stderr line 2; confidence 0.85");
+
+    const evidenceOnly = stubCase({
+      name: "ambiguous-evidence", status: "AMBIGUOUS_RECOVERY", extractedAdvice: advice,
+      decision: { kind: "ambiguous", evidence: "three exclusive options", candidates: [] }
+    });
+    expect(renderTerminal(buildRunResult([evidenceOnly], []), { version: "0.1.0" }))
+      .toContain("Why execution was refused: three exclusive options.");
+
+    const neither = stubCase({
+      name: "ambiguous-neither", status: "AMBIGUOUS_RECOVERY", extractedAdvice: advice,
+      decision: { kind: "ambiguous", candidates: [] }
+    });
+    expect(renderTerminal(buildRunResult([neither], []), { version: "0.1.0" }))
+      .not.toContain("Why execution was refused:");
   });
 });

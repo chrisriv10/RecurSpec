@@ -33,14 +33,269 @@ const ALWAYS_DANGEROUS = new Set([
 // traversal are refused.
 const DELETE_COMMANDS = new Set(["rm", "del", "erase", "rmdir", "rd"]);
 
+const WRAPPER_COMMANDS = new Set(["env", "nice", "nohup", "timeout", "stdbuf", "time"]);
+const MAX_WRAPPER_DEPTH = 8;
+
+const ENV_VALUE_FLAGS = new Set(["-u", "--unset", "-C", "--chdir", "-a", "--argv0", "--block-signal", "--default-signal", "--ignore-signal"]);
+const NICE_VALUE_FLAGS = new Set(["-n", "--adjustment"]);
+const TIMEOUT_VALUE_FLAGS = new Set(["-s", "--signal", "-k", "--kill-after"]);
+const STDBUF_VALUE_FLAGS = new Set(["-i", "--input", "-o", "--output", "-e", "--error"]);
+const TIME_VALUE_FLAGS = new Set(["-f", "--format", "-o", "--output"]);
+const GIT_GLOBAL_VALUE_FLAGS = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--super-prefix", "--config-env"]);
+
+const CURL_DATA_VALUE_FLAGS = new Set([
+  "-d",
+  "--data",
+  "--data-raw",
+  "--data-binary",
+  "--data-urlencode",
+  "--data-ascii",
+  "--json"
+]);
+const CURL_FORM_VALUE_FLAGS = new Set(["-F", "--form", "--form-string"]);
+const CURL_UPLOAD_FLAGS = new Set(["-T", "--upload-file"]);
+
+function normalizeCommandBase(command: string): string {
+  const exe = command.trim();
+  const base = exe.split("/").pop()?.split("\\").pop() ?? exe;
+  return base.toLowerCase().replace(/\.exe$/, "").replace(/\.cmd$/, "").replace(/\.bat$/, "");
+}
+
+function unwrapWrapper(
+  lowerBase: string,
+  args: string[]
+): { command: string; args: string[] } | { blocked: string } | null {
+  let i = 0;
+  let sawTimeoutDuration = false;
+  while (i < args.length) {
+    const arg = args[i] ?? "";
+    if (arg === "--") {
+      i += 1;
+      break;
+    }
+    if (lowerBase === "env") {
+      if (arg === "-S" || arg === "--split-string" || arg.startsWith("-S") && arg.length > 2 || arg.startsWith("--split-string=")) {
+        return { blocked: "Using env -S/--split-string to execute a command string is blocked." };
+      }
+      if (ENV_VALUE_FLAGS.has(arg)) {
+        i += 2;
+        continue;
+      }
+      if (arg.startsWith("-")) {
+        i += 1;
+        continue;
+      }
+      if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(arg)) {
+        i += 1;
+        continue;
+      }
+      break;
+    }
+    if (lowerBase === "nice") {
+      if (NICE_VALUE_FLAGS.has(arg)) {
+        i += 2;
+        continue;
+      }
+      if (arg.startsWith("-")) {
+        i += 1;
+        continue;
+      }
+      break;
+    }
+    if (lowerBase === "nohup") {
+      if (arg.startsWith("-")) {
+        i += 1;
+        continue;
+      }
+      break;
+    }
+    if (lowerBase === "timeout") {
+      if (TIMEOUT_VALUE_FLAGS.has(arg)) {
+        i += 2;
+        continue;
+      }
+      if (arg.startsWith("-")) {
+        i += 1;
+        continue;
+      }
+      if (!sawTimeoutDuration) {
+        sawTimeoutDuration = true;
+        i += 1;
+        continue;
+      }
+      break;
+    }
+    if (lowerBase === "stdbuf") {
+      if (STDBUF_VALUE_FLAGS.has(arg)) {
+        i += 2;
+        continue;
+      }
+      if (arg.startsWith("-")) {
+        i += 1;
+        continue;
+      }
+      break;
+    }
+    if (lowerBase === "time") {
+      if (TIME_VALUE_FLAGS.has(arg)) {
+        i += 2;
+        continue;
+      }
+      if (arg.startsWith("-")) {
+        i += 1;
+        continue;
+      }
+      break;
+    }
+    break;
+  }
+  const inner = args[i];
+  if (!inner) return null;
+  return { command: inner, args: args.slice(i + 1) };
+}
+
+function checkEvalOrDestructiveFlags(lowerBase: string, exe: string, args: string[]): string | null {
+  if (lowerBase === "node" || lowerBase === "bun") {
+    if (
+      args.some(
+        (a) =>
+          a === "--eval" ||
+          a.startsWith("--eval=") ||
+          a === "--print" ||
+          a.startsWith("--print=") ||
+          /^-[A-Za-z]*[ep][A-Za-z]*$/.test(a)
+      )
+    ) {
+      return "Inline code evaluation via " + JSON.stringify(exe) + " is blocked by default.";
+    }
+  }
+  if (/^(python\d*(\.\d+)?|py)$/.test(lowerBase)) {
+    if (args.some((a) => a === "--command" || a.startsWith("--command=") || /^-[A-Za-z]*c[A-Za-z]*$/.test(a))) {
+      return "Inline code evaluation via " + JSON.stringify(exe) + " is blocked by default.";
+    }
+  }
+  if (lowerBase === "ruby") {
+    if (args.some((a) => a === "--eval" || a.startsWith("--eval=") || /^-[A-Za-z]*e[A-Za-z]*$/.test(a))) {
+      return "Inline code evaluation via " + JSON.stringify(exe) + " is blocked by default.";
+    }
+  }
+  if (lowerBase === "perl") {
+    if (args.some((a) => /^-[A-Za-z]*[eE][A-Za-z]*$/.test(a))) {
+      return "Inline code evaluation via " + JSON.stringify(exe) + " is blocked by default.";
+    }
+  }
+  if (lowerBase === "php") {
+    if (args.some((a) => a === "--run" || a.startsWith("--run=") || /^-[A-Za-z]*r[A-Za-z]*$/.test(a))) {
+      return "Inline code evaluation via " + JSON.stringify(exe) + " is blocked by default.";
+    }
+  }
+  if (lowerBase === "deno") {
+    const firstNonFlag = args.find((a) => !a.startsWith("-"));
+    if (firstNonFlag?.toLowerCase() === "eval") {
+      return "Inline code evaluation via \"deno eval\" is blocked by default.";
+    }
+  }
+  if (lowerBase === "find") {
+    const hit = args.find((a) => a === "-delete" || a === "-exec" || a === "-execdir" || a === "-ok" || a === "-okdir");
+    if (hit) {
+      return "find with " + hit + " is blocked by default.";
+    }
+  }
+  if (lowerBase === "curl") {
+    for (let i = 0; i < args.length; i += 1) {
+      const a = args[i] ?? "";
+      const next = args[i + 1] ?? "";
+      if (CURL_UPLOAD_FLAGS.has(a) || a.startsWith("--upload-file=") || (a.startsWith("-T") && a.length > 2)) {
+        return "curl file upload (-T/--upload-file) is blocked by default.";
+      }
+      if (CURL_DATA_VALUE_FLAGS.has(a) && next.startsWith("@")) {
+        return "curl file-read data flag (" + a + " @...) is blocked by default.";
+      }
+      if (a.startsWith("-d@")) {
+        return "curl file-read data flag (-d@...) is blocked by default.";
+      }
+      const eqIdx = a.indexOf("=");
+      if (eqIdx > 0) {
+        const flag = a.slice(0, eqIdx);
+        const val = a.slice(eqIdx + 1);
+        if (CURL_DATA_VALUE_FLAGS.has(flag) && val.startsWith("@")) {
+          return "curl file-read data flag (" + flag + "=@...) is blocked by default.";
+        }
+        if (CURL_FORM_VALUE_FLAGS.has(flag) && /(^|[^\\])[@<]/.test(val.includes("=") ? val.slice(val.indexOf("=") + 1) : val)) {
+          return "curl form file-read/upload (" + flag + ") is blocked by default.";
+        }
+      }
+      if (CURL_FORM_VALUE_FLAGS.has(a)) {
+        const payload = next.includes("=") ? next.slice(next.indexOf("=") + 1) : next;
+        if (payload.startsWith("@") || payload.startsWith("<")) {
+          return "curl form file-read/upload (" + a + ") is blocked by default.";
+        }
+      } else if (a.startsWith("-F") && a.length > 2) {
+        const rest = a.slice(2);
+        const payload = rest.includes("=") ? rest.slice(rest.indexOf("=") + 1) : rest;
+        if (payload.startsWith("@") || payload.startsWith("<")) {
+          return "curl form file-read/upload (-F) is blocked by default.";
+        }
+      }
+    }
+  }
+  if (lowerBase === "git") {
+    let i = 0;
+    while (i < args.length) {
+      const a = args[i] ?? "";
+      if (a === "--") {
+        i += 1;
+        break;
+      }
+      if (GIT_GLOBAL_VALUE_FLAGS.has(a)) {
+        i += 2;
+        continue;
+      }
+      if (a.startsWith("-")) {
+        i += 1;
+        continue;
+      }
+      break;
+    }
+    if ((args[i] ?? "").toLowerCase() === "push") {
+      const pushArgs = args.slice(i + 1);
+      const force = pushArgs.find(
+        (a) => a === "--force" || a === "-f" || a === "--force-with-lease" || a.startsWith("--force-with-lease=")
+      );
+      if (force) {
+        return "git push with " + force + " is blocked by default.";
+      }
+    }
+  }
+  return null;
+}
+
+// POSIX shells accept combined short-option clusters, so -ec, -lc, -ce, etc.
+// execute a code string just like -c. Long options such as --check or
+// --version do not match because they start with a second dash.
+const POSIX_SHELL_STRING_FLAG = /^-[A-Za-z]*c[A-Za-z]*$/;
+
+// PowerShell accepts unambiguous prefixes of its parameter names, so -enc,
+// -com, -fi, and similar abbreviations execute code just like the full
+// -EncodedCommand, -Command, and -File parameters. Unrelated parameters such
+// as -NoProfile, -ExecutionPolicy, and -ConfigurationName are not prefixes
+// of these names and stay allowed.
+const POWERSHELL_STRING_PARAMS = ["command", "commandwithargs", "encodedcommand", "file"];
+const POWERSHELL_STRING_ALIASES = new Set(["c", "cwa", "e", "ec", "f"]);
+
+function isPowerShellStringFlag(arg: string): boolean {
+  const match = /^[-/]([A-Za-z]+)$/.exec(arg);
+  if (!match) return false;
+  const name = (match[1] ?? "").toLowerCase();
+  return POWERSHELL_STRING_ALIASES.has(name) || POWERSHELL_STRING_PARAMS.some((param) => param.startsWith(name));
+}
+
 const SHELL_STRING_FLAGS: Record<string, RegExp> = {
-  sh: /^-c$/,
-  bash: /^-c$/,
-  dash: /^-c$/,
-  zsh: /^-c$/,
-  fish: /^-c$/,
-  powershell: /^[-/](c|command|commandwithargs|cwa|encodedcommand|e|ec|file|f)$/i,
-  pwsh: /^[-/](c|command|commandwithargs|cwa|encodedcommand|e|ec|file|f)$/i,
+  sh: POSIX_SHELL_STRING_FLAG,
+  bash: POSIX_SHELL_STRING_FLAG,
+  dash: POSIX_SHELL_STRING_FLAG,
+  zsh: POSIX_SHELL_STRING_FLAG,
+  fish: POSIX_SHELL_STRING_FLAG,
   cmd: /^\/[ck]$/i
 };
 
@@ -84,10 +339,9 @@ function containsChaining(text: string): string | null {
   return null;
 }
 
-export function checkCommandSafety(command: string, args: string[], options: SafetyOptions = {}): CommandCheck {
+export function checkCommandSafety(command: string, args: string[], options: SafetyOptions = {}, wrapperDepth = 0): CommandCheck {
   const exe = command.trim();
-  const base = exe.split("/").pop()?.split("\\").pop() ?? exe;
-  const lowerBase = base.toLowerCase().replace(/\.exe$/, "").replace(/\.cmd$/, "").replace(/\.bat$/, "");
+  const lowerBase = normalizeCommandBase(exe);
 
   const denied = new Set([
     ...(options.deniedCommands ?? []).map((s) => s.toLowerCase()),
@@ -99,9 +353,35 @@ export function checkCommandSafety(command: string, args: string[], options: Saf
   if (ALWAYS_DANGEROUS.has(lowerBase)) {
     return { ok: false, reason: "Command " + JSON.stringify(exe) + " is never allowed (dangerous system command)." };
   }
+  if (lowerBase === "xargs") {
+    return { ok: false, reason: "Command \"xargs\" is blocked by default (executes arbitrary commands from stdin)." };
+  }
+
+  if (WRAPPER_COMMANDS.has(lowerBase)) {
+    if (wrapperDepth >= MAX_WRAPPER_DEPTH) {
+      return { ok: false, reason: "Nested wrapper commands exceeded safety inspection limit." };
+    }
+    const unwrapped = unwrapWrapper(lowerBase, args);
+    if (unwrapped && "blocked" in unwrapped) {
+      return { ok: false, reason: unwrapped.blocked };
+    }
+    if (unwrapped) {
+      const innerCheck = checkCommandSafety(unwrapped.command, unwrapped.args, options, wrapperDepth + 1);
+      if (!innerCheck.ok) return innerCheck;
+    }
+  }
+
+  const evalOrDestructive = checkEvalOrDestructiveFlags(lowerBase, exe, args);
+  if (evalOrDestructive) {
+    return { ok: false, reason: evalOrDestructive };
+  }
 
   const shellFlag = SHELL_STRING_FLAGS[lowerBase];
-  if (shellFlag && args.some((a) => shellFlag.test(a))) {
+  const hasShellStringFlag =
+    lowerBase === "powershell" || lowerBase === "pwsh"
+      ? args.some(isPowerShellStringFlag)
+      : shellFlag !== undefined && args.some((a) => shellFlag.test(a));
+  if (hasShellStringFlag) {
     return { ok: false, reason: "Executing a code string via " + JSON.stringify(exe) + " is blocked. Only fixed argv commands run without a shell." };
   }
 
@@ -167,4 +447,3 @@ export function checkRawCommandLine(raw: string, options: SafetyOptions = {}): C
   const [command, ...args] = tokens as [string, ...string[]];
   return checkCommandSafety(command, args, options);
 }
-

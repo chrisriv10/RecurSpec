@@ -186,15 +186,21 @@ RecurSpec supports both (`retry` and `goal`), plus `custom` verification where
 ## Safety
 
 Recovery commands are parsed and checked before execution. Shell chaining,
-redirection, command substitution, and known destructive commands are blocked
-by default. Each case runs in an isolated temporary workspace.
+redirection, command substitution, wrapper/eval bypasses (`env`, `nohup`,
+`timeout`, `xargs`, `node -e`, `python -c`, `find -delete`, `git push --force`,
+and `curl` file uploads), and known destructive commands are blocked by default.
+Each case runs in an isolated temporary workspace.
 
+The default `local` filter is a guardrail against buggy or accidental error
+hints — **not** an OS-level sandbox against untrusted or compromised binaries.
 For stricter isolation, opt in to the `docker` or `podman` execution backend
 (`--backend docker --image node:22-alpine`), which enforces `--network=none`
 for `safety.network: deny`, mounts only the case's temp workspace at
 `/workspace`, and supports CPU/memory/PID limits. On the default `local`
-backend, `safety.network: deny` remains advisory with a warning. See
-[`docs/backends.md`](docs/backends.md).
+backend, `safety.network: deny` remains advisory with a warning. In CI, pair
+`--backend docker` with `safety.allowedCommands`, read-only workflow
+`permissions: contents: read`, and no secrets on fork pull requests. See
+[`docs/backends.md`](docs/backends.md) and [`docs/safety.md`](docs/safety.md).
 
 ## GitHub Action
 
@@ -203,7 +209,7 @@ backend, `safety.network: deny` remains advisory with a warning. See
 ```yaml
 - uses: actions/checkout@v4
 
-- uses: chrisriv10/RecurSpec@v0.4.2
+- uses: chrisriv10/RecurSpec@v0.4.3
   with:
     config: recurspec.yml
 ```
@@ -234,6 +240,8 @@ recurspec init [--force] [--agent-skill]
 recurspec explain <case> [--config PATH] [--graph]
 recurspec discover [--write]
 ```
+
+`--seed` records a finite number in the run summary. Empty or invalid seeds cause the CLI to exit with code `2`.
 
 Programmatic API: `import { defineConfig, runRecurSpec } from "recurspec"` (plus `recurspec/vitest` and `recurspec/jest`).
 

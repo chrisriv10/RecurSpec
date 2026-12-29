@@ -1,7 +1,7 @@
-﻿import { access, mkdtemp, readFile, rm } from "node:fs/promises";
+﻿import { access, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { runStep } from "../../src/runner/process.js";
 import { baseConfig, repoRoot, runSingleCase } from "../helpers/acme.js";
 import { runCase } from "../../src/runner/runner.js";
@@ -201,6 +201,58 @@ describe("cross-platform paths", () => {
         }
       }
       await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses escaping workspace.root symlinks and out-link/secret.txt copies in runCase", async () => {
+    const base = await mkdtemp(path.join(os.tmpdir(), "rs-root-sym-"));
+    const proj = path.join(base, "proj");
+    const outside = path.join(base, "outside");
+    const linkType = process.platform === "win32" ? "junction" : "dir";
+    try {
+      await mkdir(proj, { recursive: true });
+      await mkdir(outside, { recursive: true });
+      await writeFile(path.join(outside, "secret.txt"), "top-secret", "utf8");
+      await symlink(outside, path.join(proj, "out-link"), linkType);
+
+      const copyKase: RecoveryCase = {
+        name: "copy-out-link-secret",
+        workspace: { copy: ["out-link/secret.txt"] },
+        run: { command: process.execPath, args: ["-e", "process.exit(1)"] }
+      };
+      const copyRes = await runCase(baseConfig([copyKase]), copyKase, { configDir: proj });
+      expect(copyRes.status).toBe("INTERNAL_ERROR");
+      expect(copyRes.error).toContain("outside the project directory");
+
+      vi.resetModules();
+      vi.doMock("../../src/runner/workspace.js", async () => {
+        const actual = await vi.importActual<typeof import("../../src/runner/workspace.js")>(
+          "../../src/runner/workspace.js"
+        );
+        return {
+          ...actual,
+          createWorkspace: async (prefix?: string) => {
+            const ws = await actual.createWorkspace(prefix);
+            await symlink(outside, path.join(ws.dir, "root-link"), linkType);
+            return ws;
+          },
+          // Exercise runner.ts's own resolveInWorkspaceReal guard on workspace.root directly.
+          applyWorkspaceSpec: async () => undefined
+        };
+      });
+      const { runCase: mockedRunCase } = await import("../../src/runner/runner.js");
+      const rootKase: RecoveryCase = {
+        name: "escaping-workspace-root-symlink",
+        workspace: { root: "root-link" },
+        run: { command: process.execPath, args: ["-e", "process.exit(1)"] }
+      };
+      const rootRes = await mockedRunCase(baseConfig([rootKase]), rootKase, { configDir: proj });
+      expect(rootRes.status).toBe("INTERNAL_ERROR");
+      expect(rootRes.error).toContain("outside the workspace");
+    } finally {
+      vi.doUnmock("../../src/runner/workspace.js");
+      vi.resetModules();
+      await rm(base, { recursive: true, force: true });
     }
   });
 });

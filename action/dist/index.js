@@ -30806,13 +30806,13 @@ var require_async = __commonJS({
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.read = void 0;
     function read(path20, settings, callback) {
-      settings.fs.lstat(path20, (lstatError, lstat3) => {
+      settings.fs.lstat(path20, (lstatError, lstat4) => {
         if (lstatError !== null) {
           callFailureCallback(callback, lstatError);
           return;
         }
-        if (!lstat3.isSymbolicLink() || !settings.followSymbolicLink) {
-          callSuccessCallback(callback, lstat3);
+        if (!lstat4.isSymbolicLink() || !settings.followSymbolicLink) {
+          callSuccessCallback(callback, lstat4);
           return;
         }
         settings.fs.stat(path20, (statError, stat3) => {
@@ -30821,7 +30821,7 @@ var require_async = __commonJS({
               callFailureCallback(callback, statError);
               return;
             }
-            callSuccessCallback(callback, lstat3);
+            callSuccessCallback(callback, lstat4);
             return;
           }
           if (settings.markSymbolicLink) {
@@ -30848,9 +30848,9 @@ var require_sync = __commonJS({
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.read = void 0;
     function read(path20, settings) {
-      const lstat3 = settings.fs.lstatSync(path20);
-      if (!lstat3.isSymbolicLink() || !settings.followSymbolicLink) {
-        return lstat3;
+      const lstat4 = settings.fs.lstatSync(path20);
+      if (!lstat4.isSymbolicLink() || !settings.followSymbolicLink) {
+        return lstat4;
       }
       try {
         const stat3 = settings.fs.statSync(path20);
@@ -30860,7 +30860,7 @@ var require_sync = __commonJS({
         return stat3;
       } catch (error63) {
         if (!settings.throwErrorOnBrokenSymbolicLink) {
-          return lstat3;
+          return lstat4;
         }
         throw error63;
       }
@@ -62302,6 +62302,38 @@ function resolveExecutable(command, env, cwd) {
 var CONTAINER_WORKSPACE = "/workspace";
 var HOST_OS_ENV_VARS = /* @__PURE__ */ new Set(["PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "PATHEXT", "COMSPEC"]);
 var VALID_ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
+var HOST_CLIENT_ENV_ALLOWLIST = [
+  "PATH",
+  "Path",
+  "HOME",
+  "DOCKER_HOST",
+  "DOCKER_CONTEXT",
+  "DOCKER_CONFIG",
+  "CONTAINER_HOST",
+  "XDG_RUNTIME_DIR",
+  "SystemRoot",
+  "WINDIR",
+  "TEMP",
+  "TMP",
+  "PATHEXT",
+  "COMSPEC",
+  "USERPROFILE",
+  "APPDATA",
+  "LOCALAPPDATA"
+];
+var PROTECTED_CLIENT_ENV_KEYS = new Set(HOST_CLIENT_ENV_ALLOWLIST.map((key) => key.toUpperCase()));
+function buildContainerClientEnv(hostEnv = process.env, forwardedEnv = {}) {
+  const clientEnv = {};
+  for (const key of HOST_CLIENT_ENV_ALLOWLIST) {
+    const value = hostEnv[key];
+    if (value !== void 0) clientEnv[key] = value;
+  }
+  for (const [key, value] of Object.entries(forwardedEnv)) {
+    if (PROTECTED_CLIENT_ENV_KEYS.has(key.toUpperCase())) continue;
+    clientEnv[key] = value;
+  }
+  return clientEnv;
+}
 function defaultContainerName() {
   return "recurspec-" + (0, import_node_crypto.randomBytes)(8).toString("hex");
 }
@@ -62341,7 +62373,8 @@ function toContainerSubpath(root, target) {
 function filterContainerEnv(env) {
   const filtered = {};
   for (const [key, value] of Object.entries(env)) {
-    if (HOST_OS_ENV_VARS.has(key.toUpperCase())) continue;
+    const upper = key.toUpperCase();
+    if (HOST_OS_ENV_VARS.has(upper) || PROTECTED_CLIENT_ENV_KEYS.has(upper)) continue;
     if (!VALID_ENV_KEY.test(key)) continue;
     filtered[key] = value;
   }
@@ -62397,6 +62430,7 @@ var ContainerBackend = class {
   exec;
   findExecutable;
   resolveRealPath;
+  usesDefaultRealPath;
   cleanupTimeoutMs;
   nameGenerator;
   activeContainers = /* @__PURE__ */ new Set();
@@ -62413,6 +62447,7 @@ var ContainerBackend = class {
     this.limits = options.limits;
     this.exec = options.exec ?? defaultExec;
     this.findExecutable = options.findExecutable ?? resolveExecutable;
+    this.usesDefaultRealPath = options.resolveRealPath === void 0;
     this.resolveRealPath = options.resolveRealPath ?? ((target) => (0, import_promises14.realpath)(target));
     this.cleanupTimeoutMs = options.cleanupTimeoutMs ?? 5e3;
     this.nameGenerator = options.nameGenerator ?? defaultContainerName;
@@ -62427,6 +62462,8 @@ var ContainerBackend = class {
     let info2;
     try {
       info2 = await this.exec(this.name, ["info"], {
+        env: buildContainerClientEnv(process.env),
+        extendEnv: false,
         timeout: 15e3,
         reject: false,
         maxBuffer: 10 * 1024 * 1024,
@@ -62464,6 +62501,9 @@ var ContainerBackend = class {
       throw new Error("Refusing host absolute cwd outside /workspace in container backend: " + stepCwd);
     }
     const resolved = resolveInWorkspace(baseCwd, stepCwd);
+    if (this.usesDefaultRealPath) {
+      await resolveInWorkspaceReal(baseCwd, stepCwd);
+    }
     try {
       const realTarget = await this.resolveRealPath(resolved);
       if (!isPathInside(realWorkspace, realTarget)) {
@@ -62473,6 +62513,24 @@ var ContainerBackend = class {
     } catch (err) {
       const code = err.code;
       if (code !== "ENOENT" && code !== "ENOTDIR") throw err;
+    }
+    let current = resolved;
+    for (; ; ) {
+      const parent = import_node_path9.default.dirname(current);
+      if (parent === current || !isPathInside(workspaceDir, current)) break;
+      try {
+        const realAncestor = await this.resolveRealPath(current);
+        if (!isPathInside(realWorkspace, realAncestor)) {
+          throw new Error("Refusing to use a cwd outside the workspace: " + stepCwd);
+        }
+        const suffix = import_node_path9.default.relative(current, resolved);
+        const mapped = suffix ? import_node_path9.default.join(realAncestor, suffix) : realAncestor;
+        return { mountSource, containerCwd: toContainerSubpath(realWorkspace, mapped) };
+      } catch (ancestorErr) {
+        const ancestorCode = ancestorErr.code;
+        if (ancestorCode !== "ENOENT" && ancestorCode !== "ENOTDIR") throw ancestorErr;
+      }
+      current = parent;
     }
     return { mountSource, containerCwd: toContainerSubpath(workspaceDir, resolved) };
   }
@@ -62499,6 +62557,8 @@ var ContainerBackend = class {
   async forceRemoveContainer(name) {
     try {
       await this.exec(this.name, ["rm", "-f", name], {
+        env: buildContainerClientEnv(process.env),
+        extendEnv: false,
         timeout: this.cleanupTimeoutMs,
         reject: false,
         maxBuffer: 1024 * 1024,
@@ -62541,14 +62601,10 @@ var ContainerBackend = class {
       limits: this.limits,
       env: mergedEnv
     });
-    const clientEnv = {};
-    for (const key of ["PATH", "Path", "HOME", "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "CONTAINER_HOST", "XDG_RUNTIME_DIR", "SystemRoot", "WINDIR", "TEMP", "TMP", "PATHEXT", "COMSPEC", "USERPROFILE", "APPDATA", "LOCALAPPDATA"]) {
-      const value = process.env[key];
-      if (value !== void 0) clientEnv[key] = value;
-    }
-    Object.assign(clientEnv, mergedEnv);
+    const clientEnv = buildContainerClientEnv(process.env, mergedEnv);
     const execaOptions = {
       env: clientEnv,
+      extendEnv: false,
       timeout: timeoutMs,
       killSignal: "SIGTERM",
       forceKillAfterDelay: 5e3,
@@ -64121,14 +64177,242 @@ var ALWAYS_DANGEROUS = /* @__PURE__ */ new Set([
   "diskpart"
 ]);
 var DELETE_COMMANDS = /* @__PURE__ */ new Set(["rm", "del", "erase", "rmdir", "rd"]);
+var WRAPPER_COMMANDS = /* @__PURE__ */ new Set(["env", "nice", "nohup", "timeout", "stdbuf", "time"]);
+var MAX_WRAPPER_DEPTH = 8;
+var ENV_VALUE_FLAGS = /* @__PURE__ */ new Set(["-u", "--unset", "-C", "--chdir", "-a", "--argv0", "--block-signal", "--default-signal", "--ignore-signal"]);
+var NICE_VALUE_FLAGS = /* @__PURE__ */ new Set(["-n", "--adjustment"]);
+var TIMEOUT_VALUE_FLAGS = /* @__PURE__ */ new Set(["-s", "--signal", "-k", "--kill-after"]);
+var STDBUF_VALUE_FLAGS = /* @__PURE__ */ new Set(["-i", "--input", "-o", "--output", "-e", "--error"]);
+var TIME_VALUE_FLAGS = /* @__PURE__ */ new Set(["-f", "--format", "-o", "--output"]);
+var GIT_GLOBAL_VALUE_FLAGS = /* @__PURE__ */ new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--super-prefix", "--config-env"]);
+var CURL_DATA_VALUE_FLAGS = /* @__PURE__ */ new Set([
+  "-d",
+  "--data",
+  "--data-raw",
+  "--data-binary",
+  "--data-urlencode",
+  "--data-ascii",
+  "--json"
+]);
+var CURL_FORM_VALUE_FLAGS = /* @__PURE__ */ new Set(["-F", "--form", "--form-string"]);
+var CURL_UPLOAD_FLAGS = /* @__PURE__ */ new Set(["-T", "--upload-file"]);
+function normalizeCommandBase(command) {
+  const exe = command.trim();
+  const base = exe.split("/").pop()?.split("\\").pop() ?? exe;
+  return base.toLowerCase().replace(/\.exe$/, "").replace(/\.cmd$/, "").replace(/\.bat$/, "");
+}
+function unwrapWrapper(lowerBase, args) {
+  let i2 = 0;
+  let sawTimeoutDuration = false;
+  while (i2 < args.length) {
+    const arg = args[i2] ?? "";
+    if (arg === "--") {
+      i2 += 1;
+      break;
+    }
+    if (lowerBase === "env") {
+      if (arg === "-S" || arg === "--split-string" || arg.startsWith("-S") && arg.length > 2 || arg.startsWith("--split-string=")) {
+        return { blocked: "Using env -S/--split-string to execute a command string is blocked." };
+      }
+      if (ENV_VALUE_FLAGS.has(arg)) {
+        i2 += 2;
+        continue;
+      }
+      if (arg.startsWith("-")) {
+        i2 += 1;
+        continue;
+      }
+      if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(arg)) {
+        i2 += 1;
+        continue;
+      }
+      break;
+    }
+    if (lowerBase === "nice") {
+      if (NICE_VALUE_FLAGS.has(arg)) {
+        i2 += 2;
+        continue;
+      }
+      if (arg.startsWith("-")) {
+        i2 += 1;
+        continue;
+      }
+      break;
+    }
+    if (lowerBase === "nohup") {
+      if (arg.startsWith("-")) {
+        i2 += 1;
+        continue;
+      }
+      break;
+    }
+    if (lowerBase === "timeout") {
+      if (TIMEOUT_VALUE_FLAGS.has(arg)) {
+        i2 += 2;
+        continue;
+      }
+      if (arg.startsWith("-")) {
+        i2 += 1;
+        continue;
+      }
+      if (!sawTimeoutDuration) {
+        sawTimeoutDuration = true;
+        i2 += 1;
+        continue;
+      }
+      break;
+    }
+    if (lowerBase === "stdbuf") {
+      if (STDBUF_VALUE_FLAGS.has(arg)) {
+        i2 += 2;
+        continue;
+      }
+      if (arg.startsWith("-")) {
+        i2 += 1;
+        continue;
+      }
+      break;
+    }
+    if (lowerBase === "time") {
+      if (TIME_VALUE_FLAGS.has(arg)) {
+        i2 += 2;
+        continue;
+      }
+      if (arg.startsWith("-")) {
+        i2 += 1;
+        continue;
+      }
+      break;
+    }
+    break;
+  }
+  const inner = args[i2];
+  if (!inner) return null;
+  return { command: inner, args: args.slice(i2 + 1) };
+}
+function checkEvalOrDestructiveFlags(lowerBase, exe, args) {
+  if (lowerBase === "node" || lowerBase === "bun") {
+    if (args.some(
+      (a2) => a2 === "--eval" || a2.startsWith("--eval=") || a2 === "--print" || a2.startsWith("--print=") || /^-[A-Za-z]*[ep][A-Za-z]*$/.test(a2)
+    )) {
+      return "Inline code evaluation via " + JSON.stringify(exe) + " is blocked by default.";
+    }
+  }
+  if (/^(python\d*(\.\d+)?|py)$/.test(lowerBase)) {
+    if (args.some((a2) => a2 === "--command" || a2.startsWith("--command=") || /^-[A-Za-z]*c[A-Za-z]*$/.test(a2))) {
+      return "Inline code evaluation via " + JSON.stringify(exe) + " is blocked by default.";
+    }
+  }
+  if (lowerBase === "ruby") {
+    if (args.some((a2) => a2 === "--eval" || a2.startsWith("--eval=") || /^-[A-Za-z]*e[A-Za-z]*$/.test(a2))) {
+      return "Inline code evaluation via " + JSON.stringify(exe) + " is blocked by default.";
+    }
+  }
+  if (lowerBase === "perl") {
+    if (args.some((a2) => /^-[A-Za-z]*[eE][A-Za-z]*$/.test(a2))) {
+      return "Inline code evaluation via " + JSON.stringify(exe) + " is blocked by default.";
+    }
+  }
+  if (lowerBase === "php") {
+    if (args.some((a2) => a2 === "--run" || a2.startsWith("--run=") || /^-[A-Za-z]*r[A-Za-z]*$/.test(a2))) {
+      return "Inline code evaluation via " + JSON.stringify(exe) + " is blocked by default.";
+    }
+  }
+  if (lowerBase === "deno") {
+    const firstNonFlag = args.find((a2) => !a2.startsWith("-"));
+    if (firstNonFlag?.toLowerCase() === "eval") {
+      return 'Inline code evaluation via "deno eval" is blocked by default.';
+    }
+  }
+  if (lowerBase === "find") {
+    const hit = args.find((a2) => a2 === "-delete" || a2 === "-exec" || a2 === "-execdir" || a2 === "-ok" || a2 === "-okdir");
+    if (hit) {
+      return "find with " + hit + " is blocked by default.";
+    }
+  }
+  if (lowerBase === "curl") {
+    for (let i2 = 0; i2 < args.length; i2 += 1) {
+      const a2 = args[i2] ?? "";
+      const next = args[i2 + 1] ?? "";
+      if (CURL_UPLOAD_FLAGS.has(a2) || a2.startsWith("--upload-file=") || a2.startsWith("-T") && a2.length > 2) {
+        return "curl file upload (-T/--upload-file) is blocked by default.";
+      }
+      if (CURL_DATA_VALUE_FLAGS.has(a2) && next.startsWith("@")) {
+        return "curl file-read data flag (" + a2 + " @...) is blocked by default.";
+      }
+      if (a2.startsWith("-d@")) {
+        return "curl file-read data flag (-d@...) is blocked by default.";
+      }
+      const eqIdx = a2.indexOf("=");
+      if (eqIdx > 0) {
+        const flag = a2.slice(0, eqIdx);
+        const val = a2.slice(eqIdx + 1);
+        if (CURL_DATA_VALUE_FLAGS.has(flag) && val.startsWith("@")) {
+          return "curl file-read data flag (" + flag + "=@...) is blocked by default.";
+        }
+        if (CURL_FORM_VALUE_FLAGS.has(flag) && /(^|[^\\])[@<]/.test(val.includes("=") ? val.slice(val.indexOf("=") + 1) : val)) {
+          return "curl form file-read/upload (" + flag + ") is blocked by default.";
+        }
+      }
+      if (CURL_FORM_VALUE_FLAGS.has(a2)) {
+        const payload = next.includes("=") ? next.slice(next.indexOf("=") + 1) : next;
+        if (payload.startsWith("@") || payload.startsWith("<")) {
+          return "curl form file-read/upload (" + a2 + ") is blocked by default.";
+        }
+      } else if (a2.startsWith("-F") && a2.length > 2) {
+        const rest = a2.slice(2);
+        const payload = rest.includes("=") ? rest.slice(rest.indexOf("=") + 1) : rest;
+        if (payload.startsWith("@") || payload.startsWith("<")) {
+          return "curl form file-read/upload (-F) is blocked by default.";
+        }
+      }
+    }
+  }
+  if (lowerBase === "git") {
+    let i2 = 0;
+    while (i2 < args.length) {
+      const a2 = args[i2] ?? "";
+      if (a2 === "--") {
+        i2 += 1;
+        break;
+      }
+      if (GIT_GLOBAL_VALUE_FLAGS.has(a2)) {
+        i2 += 2;
+        continue;
+      }
+      if (a2.startsWith("-")) {
+        i2 += 1;
+        continue;
+      }
+      break;
+    }
+    if ((args[i2] ?? "").toLowerCase() === "push") {
+      const pushArgs = args.slice(i2 + 1);
+      const force = pushArgs.find(
+        (a2) => a2 === "--force" || a2 === "-f" || a2 === "--force-with-lease" || a2.startsWith("--force-with-lease=")
+      );
+      if (force) {
+        return "git push with " + force + " is blocked by default.";
+      }
+    }
+  }
+  return null;
+}
+var POSIX_SHELL_STRING_FLAG = /^-[A-Za-z]*c[A-Za-z]*$/;
+var POWERSHELL_STRING_PARAMS = ["command", "commandwithargs", "encodedcommand", "file"];
+var POWERSHELL_STRING_ALIASES = /* @__PURE__ */ new Set(["c", "cwa", "e", "ec", "f"]);
+function isPowerShellStringFlag(arg) {
+  const match = /^[-/]([A-Za-z]+)$/.exec(arg);
+  if (!match) return false;
+  const name = (match[1] ?? "").toLowerCase();
+  return POWERSHELL_STRING_ALIASES.has(name) || POWERSHELL_STRING_PARAMS.some((param) => param.startsWith(name));
+}
 var SHELL_STRING_FLAGS = {
-  sh: /^-c$/,
-  bash: /^-c$/,
-  dash: /^-c$/,
-  zsh: /^-c$/,
-  fish: /^-c$/,
-  powershell: /^[-/](c|command|commandwithargs|cwa|encodedcommand|e|ec|file|f)$/i,
-  pwsh: /^[-/](c|command|commandwithargs|cwa|encodedcommand|e|ec|file|f)$/i,
+  sh: POSIX_SHELL_STRING_FLAG,
+  bash: POSIX_SHELL_STRING_FLAG,
+  dash: POSIX_SHELL_STRING_FLAG,
+  zsh: POSIX_SHELL_STRING_FLAG,
+  fish: POSIX_SHELL_STRING_FLAG,
   cmd: /^\/[ck]$/i
 };
 function isAbsoluteTarget(arg) {
@@ -64173,10 +64457,9 @@ function containsChaining(text) {
   }
   return null;
 }
-function checkCommandSafety(command, args, options = {}) {
+function checkCommandSafety(command, args, options = {}, wrapperDepth = 0) {
   const exe = command.trim();
-  const base = exe.split("/").pop()?.split("\\").pop() ?? exe;
-  const lowerBase = base.toLowerCase().replace(/\.exe$/, "").replace(/\.cmd$/, "").replace(/\.bat$/, "");
+  const lowerBase = normalizeCommandBase(exe);
   const denied = /* @__PURE__ */ new Set([
     ...(options.deniedCommands ?? []).map((s) => s.toLowerCase()),
     ...(options.caseDenyCommands ?? []).map((s) => s.toLowerCase())
@@ -64187,8 +64470,29 @@ function checkCommandSafety(command, args, options = {}) {
   if (ALWAYS_DANGEROUS.has(lowerBase)) {
     return { ok: false, reason: "Command " + JSON.stringify(exe) + " is never allowed (dangerous system command)." };
   }
+  if (lowerBase === "xargs") {
+    return { ok: false, reason: 'Command "xargs" is blocked by default (executes arbitrary commands from stdin).' };
+  }
+  if (WRAPPER_COMMANDS.has(lowerBase)) {
+    if (wrapperDepth >= MAX_WRAPPER_DEPTH) {
+      return { ok: false, reason: "Nested wrapper commands exceeded safety inspection limit." };
+    }
+    const unwrapped = unwrapWrapper(lowerBase, args);
+    if (unwrapped && "blocked" in unwrapped) {
+      return { ok: false, reason: unwrapped.blocked };
+    }
+    if (unwrapped) {
+      const innerCheck = checkCommandSafety(unwrapped.command, unwrapped.args, options, wrapperDepth + 1);
+      if (!innerCheck.ok) return innerCheck;
+    }
+  }
+  const evalOrDestructive = checkEvalOrDestructiveFlags(lowerBase, exe, args);
+  if (evalOrDestructive) {
+    return { ok: false, reason: evalOrDestructive };
+  }
   const shellFlag = SHELL_STRING_FLAGS[lowerBase];
-  if (shellFlag && args.some((a2) => shellFlag.test(a2))) {
+  const hasShellStringFlag = lowerBase === "powershell" || lowerBase === "pwsh" ? args.some(isPowerShellStringFlag) : shellFlag !== void 0 && args.some((a2) => shellFlag.test(a2));
+  if (hasShellStringFlag) {
     return { ok: false, reason: "Executing a code string via " + JSON.stringify(exe) + " is blocked. Only fixed argv commands run without a shell." };
   }
   if (lowerBase === "powershell" || lowerBase === "pwsh") {
@@ -64346,20 +64650,22 @@ var RecoveryGraph = class {
 var ALWAYS_PASSTHROUGH = ["PATH"];
 var POSIX_PASSTHROUGH = ["HOME", "TMPDIR"];
 var WINDOWS_PASSTHROUGH = ["SystemRoot", "WINDIR", "TEMP", "TMP", "PATHEXT", "COMSPEC"];
+function buildHostEnv(parent = process.env) {
+  const env = {};
+  for (const name of ALWAYS_PASSTHROUGH) {
+    const value = parent[name];
+    if (value !== void 0) env[name] = value;
+  }
+  const osVars = process.platform === "win32" ? WINDOWS_PASSTHROUGH : POSIX_PASSTHROUGH;
+  for (const name of osVars) {
+    const value = parent[name];
+    if (value !== void 0 && env[name] === void 0) env[name] = value;
+  }
+  return env;
+}
 function buildCaseEnv(config2, kase, parent = process.env, options = {}) {
   const includeHostVars = options.includeHostVars ?? true;
-  const env = {};
-  if (includeHostVars) {
-    for (const name of ALWAYS_PASSTHROUGH) {
-      const value = parent[name];
-      if (value !== void 0) env[name] = value;
-    }
-    const osVars = process.platform === "win32" ? WINDOWS_PASSTHROUGH : POSIX_PASSTHROUGH;
-    for (const name of osVars) {
-      const value = parent[name];
-      if (value !== void 0 && env[name] === void 0) env[name] = value;
-    }
-  }
+  const env = includeHostVars ? buildHostEnv(parent) : {};
   Object.assign(env, config2.defaults?.env ?? {});
   for (const name of kase.inheritEnv ?? []) {
     const value = parent[name];
@@ -64405,10 +64711,21 @@ async function applyWorkspaceSpec(workspaceDir, projectDir, spec) {
     assertSafeTarget(pattern, "copy");
     const matches = await (0, import_fast_glob.default)(pattern, { cwd: projectDir, dot: true, onlyFiles: false, followSymbolicLinks: false });
     if (matches.length === 0) continue;
+    const realProjectDir = await (0, import_promises15.realpath)(projectDir);
     for (const rel of matches) {
       const src = import_node_path11.default.join(projectDir, rel);
+      let realSrc;
+      try {
+        realSrc = await (0, import_promises15.realpath)(src);
+      } catch {
+        throw new Error("Refusing to copy symlink or unreadable path outside the project directory: " + rel);
+      }
+      if (!isPathInside(realProjectDir, realSrc)) {
+        throw new Error("Refusing to copy path pointing outside the project directory: " + rel);
+      }
       const dest = await resolveInWorkspaceReal(root, rel);
-      const st = await (0, import_promises15.stat)(src);
+      const lst = await (0, import_promises15.lstat)(src);
+      const st = lst.isSymbolicLink() ? await (0, import_promises15.stat)(src) : lst;
       if (st.isDirectory()) {
         await (0, import_promises15.mkdir)(dest, { recursive: true });
       } else {
@@ -64892,7 +65209,7 @@ async function runCase(config2, kase, ctx) {
   }
   let caseCwd = workspace.dir;
   try {
-    caseCwd = kase.workspace?.root ? resolveInWorkspace(workspace.dir, kase.workspace.root) : workspace.dir;
+    caseCwd = kase.workspace?.root ? await resolveInWorkspaceReal(workspace.dir, kase.workspace.root) : workspace.dir;
   } catch (err) {
     errorDetail = String(err.message);
     return finish("INTERNAL_ERROR");
@@ -65440,7 +65757,12 @@ function buildSummary(cases, seed) {
   const hopValues = cases.filter((c3) => c3.status === "PASS").map((c3) => c3.hops);
   const average = hopValues.length > 0 ? hopValues.reduce((a2, b) => a2 + b, 0) / hopValues.length : null;
   const sorted = [...hopValues].sort((a2, b) => a2 - b);
-  const median = sorted.length > 0 ? sorted[Math.floor(sorted.length / 2)] : null;
+  const middle = Math.floor(sorted.length / 2);
+  let median = null;
+  if (sorted.length > 0) {
+    const upper = sorted[middle];
+    median = sorted.length % 2 === 0 ? (sorted[middle - 1] + upper) / 2 : upper;
+  }
   const max = hopValues.length > 0 ? Math.max(...hopValues) : 0;
   const durations = cases.map((c3) => c3.durationMs);
   const averageMs = durations.length > 0 ? durations.reduce((a2, b) => a2 + b, 0) / durations.length : null;
@@ -66115,7 +66437,7 @@ function isColorSupported(env = process.env) {
 }
 function statusLine(c3, colors) {
   const ok = c3.status === "PASS";
-  const mark = ok ? "\xE2\u0153\u201C" : "\xE2\u0153\u2014";
+  const mark = ok ? "\u2713" : "\u2717";
   const title = c3.description ?? c3.name;
   if (!colors) return mark + " " + title;
   return ok ? import_picocolors.default.green(mark + " " + title) : import_picocolors.default.red(mark + " " + title);
@@ -66126,7 +66448,7 @@ function chainLine(c3) {
     parts.push([step.command, ...step.args].join(" "));
   }
   if (c3.verifyOk && c3.status === "PASS" && c3.completion.mode === "retry") parts.push(c3.originalCommand);
-  return "  " + parts.join(" \xE2\u2020\u2019 ");
+  return "  " + parts.join(" \u2192 ");
 }
 function renderTerminal(result, options = {}) {
   const colors = isColorSupported();
@@ -66220,6 +66542,7 @@ function candidateLines(c3) {
       const origin = candidate.source + " line " + candidate.line + " (" + patternLabel(candidate.pattern) + ")";
       lines.push("       source: " + origin);
       lines.push("       ranking: " + candidate.reason);
+      if (candidate.rank_reason) lines.push("       rank_reason: " + candidate.rank_reason);
     }
   }
   if (c3.safetyEvaluations.length > 0) {
@@ -66251,7 +66574,8 @@ function humanDetail(c3) {
       });
       const n2 = c3.extractedAdvice.length;
       const head = n2 === 1 ? "1 plausible recovery instruction:" : n2 + " equally plausible recovery instructions:";
-      const evidence = c3.decision?.evidence ? "\n\nWhy execution was refused: " + c3.decision.evidence + "." : "";
+      const rationale = c3.decision?.ambiguity_reason ?? c3.decision?.evidence;
+      const evidence = rationale ? "\n\nWhy execution was refused: " + rationale + "." : "";
       return head + "\n\n" + items.join("\n") + evidence + "\n\nRecurSpec will not guess between equally ranked recovery paths.";
     }
     case "BLOCKED_RECOVERY":

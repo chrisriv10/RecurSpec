@@ -5,7 +5,7 @@ import { deriveRecoveryPlan, parseStructuredContract } from "../recovery/engine.
 import { findUnboundInAdvice, substitutePlaceholders } from "../recovery/placeholders.js";
 import { rankCandidates, selectCandidate, buildDecision } from "../recovery/ranking.js";
 import { checkCommandSafety } from "../safety/command-check.js";
-import { resolveInWorkspace } from "../safety/paths.js";
+import { resolveInWorkspaceReal } from "../safety/paths.js";
 import { effectiveSafety, networkWarning } from "../safety/policy.js";
 import { LoopDetector } from "../recovery/loop-detection.js";
 import { RecoveryGraph } from "../recovery/graph.js";
@@ -270,7 +270,7 @@ export async function runCase(
 
   let caseCwd = workspace.dir;
   try {
-    caseCwd = kase.workspace?.root ? resolveInWorkspace(workspace.dir, kase.workspace.root) : workspace.dir;
+    caseCwd = kase.workspace?.root ? await resolveInWorkspaceReal(workspace.dir, kase.workspace.root) : workspace.dir;
   } catch (err) {
     errorDetail = String((err as Error).message);
     return finish("INTERNAL_ERROR");

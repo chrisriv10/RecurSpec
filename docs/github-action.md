@@ -20,7 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: chrisriv10/RecurSpec@v0.4.2
+      - uses: chrisriv10/RecurSpec@v0.4.3
         with:
           config: recurspec.yml
 ```
@@ -106,7 +106,7 @@ warning annotation. All annotation messages are secret-masked and sanitized.
 The Action writes report files but never uploads them. Upload explicitly:
 
 ```yaml
-- uses: chrisriv10/RecurSpec@v0.4.2
+- uses: chrisriv10/RecurSpec@v0.4.3
   id: recurspec
   with:
     config: recurspec.yml
@@ -126,7 +126,7 @@ The Action writes report files but never uploads them. Upload explicitly:
 Inspect recovery plans without executing anything:
 
 ```yaml
-- uses: chrisriv10/RecurSpec@v0.4.2
+- uses: chrisriv10/RecurSpec@v0.4.3
   with:
     config: recurspec.yml
     dry-run: "true"
@@ -139,7 +139,7 @@ to describe; the step fails clearly if they are combined.
 ## Filtering
 
 ```yaml
-- uses: chrisriv10/RecurSpec@v0.4.2
+- uses: chrisriv10/RecurSpec@v0.4.3
   with:
     config: recurspec.yml
     case: "deploy-before-init, expired-session"
@@ -155,7 +155,7 @@ the Action is `v0.2.0`; do not use `v0.1.0` for Action steps. Prefer exact
 release tags (or stronger, a full commit SHA) over `@main`:
 
 ```yaml
-- uses: chrisriv10/RecurSpec@v0.4.2
+- uses: chrisriv10/RecurSpec@v0.4.3
 # or, strongest:
 - uses: chrisriv10/RecurSpec@<full-commit-sha>
 ```
@@ -176,9 +176,16 @@ unsafe config safe.
 Be careful running recovery contracts from untrusted pull-request changes:
 a malicious PR could edit `recurspec.yml` or fixture scripts to propose
 harmful recovery commands. If you run this Action on `pull_request` from
-forks, review what the config is allowed to execute, use `allowedCommands`
-or restrictive `denyCommands`, keep `shell: false`, and avoid passing secrets
-the recovery processes do not need. The Action never prints environment
+forks:
+
+- run inside a container backend (`backend: docker` with `safety.network: deny`)
+  instead of relying on the local backend guardrail filter alone;
+- restrict allowed executables with `safety.allowedCommands` (and keep
+  `shell: false`);
+- set explicit read-only workflow permissions (`permissions: { contents: read }`);
+- do **not** pass repository secrets or tokens to fork pull requests.
+
+The Action never prints environment
 variables, secrets, or the GitHub token itself; RecurSpec's `secrets` config
 masks listed values in stored output. Lines of tool output that open with a
 workflow-command shape (`::name::...`) are neutralized in Action log output

@@ -14,11 +14,12 @@ Exit codes: `0` all pass (or only `knownBroken` / non-regressing baseline failur
 Every case-level outcome (blocked or ambiguous recovery, `UNBOUND_PLACEHOLDER`,
 `USER_ACTION_REQUIRED`, loops, timeouts, verification failures, missing executables)
 reports truthfully; only configuration problems, unreadable files, invalid
-`--baseline`/`--min-recovery-rate` flags, and CLI misuse report as exit `2`.
+`--baseline`, `--min-recovery-rate`, or `--seed` flags, and CLI misuse report as exit `2`.
 
 ## JSON (`--format json`)
 
 Stable, versioned (`{"version": 1, "summary": {}, "cases": []}`) machine output.
+With `--seed 42`, the report includes `"seed": 42` in `summary`.
 Each case keeps its exact status plus `originalCommand`, `initialFailure`,
 `extractedAdvice`, `recoverySteps`, `verification`, `trace`, and `warnings`.
 When recovery advice was evaluated, the case also carries an additive

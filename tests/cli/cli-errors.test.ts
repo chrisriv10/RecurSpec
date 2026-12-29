@@ -408,6 +408,44 @@ describe("recurspec CI triage flags and YAML line mapping", () => {
     }
   });
 
+  it("rejects empty and non-finite --seed values with exit code 2", async () => {
+    const project = await makeProject(PASSING_CONFIG);
+    try {
+      for (const seed of ["abc", "", "   ", "NaN", "Infinity", "-Infinity"]) {
+        const res = await runCli(project, ["test", "--seed", seed]);
+        expect(res.code, JSON.stringify(seed)).toBe(2);
+        expect(res.stderr).toContain("--seed");
+      }
+    } finally {
+      await rm(project, { recursive: true, force: true });
+    }
+  });
+
+  it("emits a JSON error envelope for invalid --seed on run and dry-run", async () => {
+    const project = await makeProject(PASSING_CONFIG);
+    try {
+      for (const flags of [[], ["--dry-run"]]) {
+        const res = await runCli(project, ["test", ...flags, "--format", "json", "--seed", "abc"]);
+        expect(res.code).toBe(2);
+        expect(JSON.parse(res.stdout)).toEqual({ version: 1, error: expect.stringContaining("--seed") });
+      }
+    } finally {
+      await rm(project, { recursive: true, force: true });
+    }
+  });
+
+  it("records a numeric --seed in the run summary", async () => {
+    const project = await makeProject(PASSING_CONFIG);
+    try {
+      const res = await runCli(project, ["test", "--seed", "42", "--format", "json"]);
+      expect(res.code).toBe(0);
+      const parsed = JSON.parse(res.stdout) as { summary: { seed: number } };
+      expect(parsed.summary.seed).toBe(42);
+    } finally {
+      await rm(project, { recursive: true, force: true });
+    }
+  });
+
   it("validates --fail-on-regression and --min-recovery-rate cleanly with exit code 2", async () => {
     const project = await makeProject(PASSING_CONFIG);
     try {
