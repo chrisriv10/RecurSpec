@@ -17,7 +17,7 @@ export interface TestCommandOptions {
   format?: string;
   verbose?: boolean;
   failFast?: boolean;
-  seed?: number;
+  seed?: string | number;
   dryRun?: boolean;
   debug?: boolean;
   backend?: string;
@@ -28,6 +28,16 @@ export interface TestCommandOptions {
   baseline?: string;
   failOnRegression?: boolean;
   minRecoveryRate?: string | number;
+}
+
+function parseSeed(value: string | number | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  const raw = typeof value === "number" ? String(value) : value.trim();
+  const parsed = Number(raw);
+  if (raw.length === 0 || !Number.isFinite(parsed)) {
+    throw toConfigError("Invalid --seed value " + JSON.stringify(raw) + ": expected a finite number.");
+  }
+  return parsed;
 }
 
 function parseMinRecoveryRate(value: string | number | undefined): number | undefined {
@@ -84,11 +94,12 @@ export async function testCommand(cwd: string, options: TestCommandOptions): Pro
   }
   if (options.debug) process.env["DEBUG"] = "recurspec";
 
-  if (options.dryRun) return dryRunCommand(cwd, options, format);
-
   let result;
   let minRecoveryRate: number | undefined;
   try {
+    const seed = parseSeed(options.seed);
+    if (options.dryRun) return dryRunCommand(cwd, options, format);
+
     minRecoveryRate = parseMinRecoveryRate(options.minRecoveryRate);
     if (options.failOnRegression && !options.baseline) {
       throw toConfigError("--fail-on-regression requires --baseline <file>.");
@@ -101,7 +112,7 @@ export async function testCommand(cwd: string, options: TestCommandOptions): Pro
       filterCases: options.cases,
       filterTags: options.tags,
       failFast: options.failFast,
-      seed: options.seed,
+      seed,
       verbose: options.verbose,
       backend: backendOverride
     });
