@@ -265,3 +265,30 @@ describe("backend safety boundary", () => {
     }
   });
 });
+
+describe("combined shell clusters and PowerShell abbreviations", () => {
+  it("blocks combined POSIX shell flag clusters", () => {
+    blocked("sh", ["-ec", "id"]);
+    blocked("bash", ["-lc", "id"]);
+    blocked("zsh", ["-xc", "id"]);
+    blocked("dash", ["-ce", "id"]);
+    blocked("fish", ["-ec", "id"]);
+  });
+
+  it("blocks PowerShell parameter abbreviations, including allowlisted shells", () => {
+    for (const flag of ["-enc", "-en", "-com", "-co", "-fi", "/enc", "-commandw"]) {
+      blocked("powershell", [flag, "id"]);
+      blocked("pwsh", [flag, "id"], { allowedCommands: ["pwsh"] });
+    }
+  });
+
+  it("allows benign shell and PowerShell invocations", () => {
+    allowed("sh", ["script.sh"]);
+    allowed("bash", ["--version"]);
+    allowed("powershell", []);
+    allowed("pwsh", []);
+    allowed("powershell", ["-NoProfile"]);
+    allowed("powershell", ["-ExecutionPolicy", "Bypass"]);
+    allowed("pwsh", ["-ConfigurationName", "Default"]);
+  });
+});

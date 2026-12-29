@@ -64121,14 +64121,21 @@ var ALWAYS_DANGEROUS = /* @__PURE__ */ new Set([
   "diskpart"
 ]);
 var DELETE_COMMANDS = /* @__PURE__ */ new Set(["rm", "del", "erase", "rmdir", "rd"]);
+var POSIX_SHELL_STRING_FLAG = /^-[A-Za-z]*c[A-Za-z]*$/;
+var POWERSHELL_STRING_PARAMS = ["command", "commandwithargs", "encodedcommand", "file"];
+var POWERSHELL_STRING_ALIASES = /* @__PURE__ */ new Set(["c", "cwa", "e", "ec", "f"]);
+function isPowerShellStringFlag(arg) {
+  const match = /^[-/]([A-Za-z]+)$/.exec(arg);
+  if (!match) return false;
+  const name = (match[1] ?? "").toLowerCase();
+  return POWERSHELL_STRING_ALIASES.has(name) || POWERSHELL_STRING_PARAMS.some((param) => param.startsWith(name));
+}
 var SHELL_STRING_FLAGS = {
-  sh: /^-c$/,
-  bash: /^-c$/,
-  dash: /^-c$/,
-  zsh: /^-c$/,
-  fish: /^-c$/,
-  powershell: /^[-/](c|command|commandwithargs|cwa|encodedcommand|e|ec|file|f)$/i,
-  pwsh: /^[-/](c|command|commandwithargs|cwa|encodedcommand|e|ec|file|f)$/i,
+  sh: POSIX_SHELL_STRING_FLAG,
+  bash: POSIX_SHELL_STRING_FLAG,
+  dash: POSIX_SHELL_STRING_FLAG,
+  zsh: POSIX_SHELL_STRING_FLAG,
+  fish: POSIX_SHELL_STRING_FLAG,
   cmd: /^\/[ck]$/i
 };
 function isAbsoluteTarget(arg) {
@@ -64188,7 +64195,8 @@ function checkCommandSafety(command, args, options = {}) {
     return { ok: false, reason: "Command " + JSON.stringify(exe) + " is never allowed (dangerous system command)." };
   }
   const shellFlag = SHELL_STRING_FLAGS[lowerBase];
-  if (shellFlag && args.some((a2) => shellFlag.test(a2))) {
+  const hasShellStringFlag = lowerBase === "powershell" || lowerBase === "pwsh" ? args.some(isPowerShellStringFlag) : shellFlag !== void 0 && args.some((a2) => shellFlag.test(a2));
+  if (hasShellStringFlag) {
     return { ok: false, reason: "Executing a code string via " + JSON.stringify(exe) + " is blocked. Only fixed argv commands run without a shell." };
   }
   if (lowerBase === "powershell" || lowerBase === "pwsh") {

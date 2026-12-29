@@ -33,14 +33,32 @@ const ALWAYS_DANGEROUS = new Set([
 // traversal are refused.
 const DELETE_COMMANDS = new Set(["rm", "del", "erase", "rmdir", "rd"]);
 
+// POSIX shells accept combined short-option clusters, so -ec, -lc, -ce, etc.
+// execute a code string just like -c. Long options such as --check or
+// --version do not match because they start with a second dash.
+const POSIX_SHELL_STRING_FLAG = /^-[A-Za-z]*c[A-Za-z]*$/;
+
+// PowerShell accepts unambiguous prefixes of its parameter names, so -enc,
+// -com, -fi, and similar abbreviations execute code just like the full
+// -EncodedCommand, -Command, and -File parameters. Unrelated parameters such
+// as -NoProfile, -ExecutionPolicy, and -ConfigurationName are not prefixes
+// of these names and stay allowed.
+const POWERSHELL_STRING_PARAMS = ["command", "commandwithargs", "encodedcommand", "file"];
+const POWERSHELL_STRING_ALIASES = new Set(["c", "cwa", "e", "ec", "f"]);
+
+function isPowerShellStringFlag(arg: string): boolean {
+  const match = /^[-/]([A-Za-z]+)$/.exec(arg);
+  if (!match) return false;
+  const name = (match[1] ?? "").toLowerCase();
+  return POWERSHELL_STRING_ALIASES.has(name) || POWERSHELL_STRING_PARAMS.some((param) => param.startsWith(name));
+}
+
 const SHELL_STRING_FLAGS: Record<string, RegExp> = {
-  sh: /^-c$/,
-  bash: /^-c$/,
-  dash: /^-c$/,
-  zsh: /^-c$/,
-  fish: /^-c$/,
-  powershell: /^[-/](c|command|commandwithargs|cwa|encodedcommand|e|ec|file|f)$/i,
-  pwsh: /^[-/](c|command|commandwithargs|cwa|encodedcommand|e|ec|file|f)$/i,
+  sh: POSIX_SHELL_STRING_FLAG,
+  bash: POSIX_SHELL_STRING_FLAG,
+  dash: POSIX_SHELL_STRING_FLAG,
+  zsh: POSIX_SHELL_STRING_FLAG,
+  fish: POSIX_SHELL_STRING_FLAG,
   cmd: /^\/[ck]$/i
 };
 
@@ -101,7 +119,11 @@ export function checkCommandSafety(command: string, args: string[], options: Saf
   }
 
   const shellFlag = SHELL_STRING_FLAGS[lowerBase];
-  if (shellFlag && args.some((a) => shellFlag.test(a))) {
+  const hasShellStringFlag =
+    lowerBase === "powershell" || lowerBase === "pwsh"
+      ? args.some(isPowerShellStringFlag)
+      : shellFlag !== undefined && args.some((a) => shellFlag.test(a));
+  if (hasShellStringFlag) {
     return { ok: false, reason: "Executing a code string via " + JSON.stringify(exe) + " is blocked. Only fixed argv commands run without a shell." };
   }
 
@@ -167,4 +189,3 @@ export function checkRawCommandLine(raw: string, options: SafetyOptions = {}): C
   const [command, ...args] = tokens as [string, ...string[]];
   return checkCommandSafety(command, args, options);
 }
-
