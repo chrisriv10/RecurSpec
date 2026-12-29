@@ -217,6 +217,21 @@ describe("reporters", () => {
     expect(renderJUnit(buildRunResult([customFailed], []))).toContain("Completion: custom (verified: false)");
   });
 
+  it("renders UTF-8 status marks and recovery arrows in the terminal", () => {
+    const recovered = stubCase({
+      name: "deploy",
+      status: "PASS",
+      recoverySteps: [
+        { command: "acme", args: ["login"], exitCode: 0, stdout: "", stderr: "", durationMs: 1, timedOut: false, cwd: "/tmp/x" }
+      ]
+    });
+    const text = renderTerminal(buildRunResult([recovered, failing], []));
+    expect(text).toContain("✓ deploy");
+    expect(text).toContain("✗ bad-case");
+    expect(text).toContain("  acme deploy → acme login → acme deploy");
+    expect(text).not.toMatch(/\u00e2(?:\u0153|\u2020)/);
+  });
+
   it("terminal output groups failures with status", () => {
     const result = buildRunResult([passing, failing], []);
     const text = renderTerminal(result, { version: "0.1.0" });
