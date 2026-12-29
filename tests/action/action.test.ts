@@ -384,6 +384,7 @@ describe("action log sanitization", () => {
       const script =
         hostileFixture.map((l) => "console.error(" + JSON.stringify(l) + ");").join("\n") + "\nprocess.exit(1);\n";
       await writeFile(path.join(dir, "main.mjs"), script, "utf8");
+      await writeFile(path.join(dir, "noop.mjs"), "process.exit(0);\n", "utf8");
       await writeFile(
         path.join(dir, "recurspec.yml"),
         [
@@ -391,7 +392,7 @@ describe("action log sanitization", () => {
           "cases:",
           "  - name: hostile-output",
           "    workspace:",
-          "      copy: [main.mjs]",
+          "      copy: [main.mjs, noop.mjs]",
           "    run:",
           "      command: node",
           "      args: [main.mjs]",
@@ -400,7 +401,7 @@ describe("action log sanitization", () => {
           "    recovery:",
           "      steps:",
           "        - command: node",
-          "          args: ['-e', 'process.exit(0)']",
+          "          args: [noop.mjs]",
           "    verify:",
           "      rerunOriginal: true",
           "      exitCode: 0",

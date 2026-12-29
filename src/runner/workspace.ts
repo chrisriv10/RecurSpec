@@ -1,9 +1,9 @@
-import { mkdtemp, mkdir, rm, writeFile, readFile, stat, chmod } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, writeFile, readFile, lstat, realpath, stat, chmod } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import fg from "fast-glob";
-import { isDangerousWorkspacePath, resolveInWorkspaceReal } from "../safety/paths.js";
+import { isDangerousWorkspacePath, isPathInside, resolveInWorkspaceReal } from "../safety/paths.js";
 import type { MutateSpec, WorkspaceSpec } from "../types/config.js";
 
 export interface PreparedWorkspace {
@@ -50,10 +50,24 @@ export async function applyWorkspaceSpec(
     assertSafeTarget(pattern, "copy");
     const matches = await fg(pattern, { cwd: projectDir, dot: true, onlyFiles: false, followSymbolicLinks: false });
     if (matches.length === 0) continue;
+    const realProjectDir = await realpath(projectDir);
     for (const rel of matches) {
       const src = path.join(projectDir, rel);
+      // Unconditionally verify realpath(src) against realpath(projectDir) so
+      // both leaf symlinks and files under symlinked parent directories (e.g.
+      // out-link/secret.txt) and dangling symlinks are rejected.
+      let realSrc: string;
+      try {
+        realSrc = await realpath(src);
+      } catch {
+        throw new Error("Refusing to copy symlink or unreadable path outside the project directory: " + rel);
+      }
+      if (!isPathInside(realProjectDir, realSrc)) {
+        throw new Error("Refusing to copy path pointing outside the project directory: " + rel);
+      }
       const dest = await resolveInWorkspaceReal(root, rel);
-      const st = await stat(src);
+      const lst = await lstat(src);
+      const st = lst.isSymbolicLink() ? await stat(src) : lst;
       if (st.isDirectory()) {
         await mkdir(dest, { recursive: true });
       } else {

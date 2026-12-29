@@ -4,7 +4,7 @@ import { realpath } from "node:fs/promises";
 import path from "node:path";
 import { toConfigError } from "../config/loader.js";
 import { parseDuration } from "../config/duration.js";
-import { isPathInside, resolveInWorkspace } from "../safety/paths.js";
+import { isPathInside, resolveInWorkspace, resolveInWorkspaceReal } from "../safety/paths.js";
 import type { BackendLimits, StepSpec } from "../types/config.js";
 import type { ExecutedCommand } from "../types/result.js";
 import type { BackendRunOptions, ExecutionBackend } from "./backend.js";
@@ -15,6 +15,42 @@ export type ContainerRuntime = "docker" | "podman";
 const CONTAINER_WORKSPACE = "/workspace";
 const HOST_OS_ENV_VARS = new Set(["PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "PATHEXT", "COMSPEC"]);
 const VALID_ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const HOST_CLIENT_ENV_ALLOWLIST = [
+  "PATH",
+  "Path",
+  "HOME",
+  "DOCKER_HOST",
+  "DOCKER_CONTEXT",
+  "DOCKER_CONFIG",
+  "CONTAINER_HOST",
+  "XDG_RUNTIME_DIR",
+  "SystemRoot",
+  "WINDIR",
+  "TEMP",
+  "TMP",
+  "PATHEXT",
+  "COMSPEC",
+  "USERPROFILE",
+  "APPDATA",
+  "LOCALAPPDATA"
+];
+const PROTECTED_CLIENT_ENV_KEYS = new Set(HOST_CLIENT_ENV_ALLOWLIST.map((key) => key.toUpperCase()));
+
+export function buildContainerClientEnv(
+  hostEnv: NodeJS.ProcessEnv = process.env,
+  forwardedEnv: Record<string, string> = {}
+): Record<string, string> {
+  const clientEnv: Record<string, string> = {};
+  for (const key of HOST_CLIENT_ENV_ALLOWLIST) {
+    const value = hostEnv[key];
+    if (value !== undefined) clientEnv[key] = value;
+  }
+  for (const [key, value] of Object.entries(forwardedEnv)) {
+    if (PROTECTED_CLIENT_ENV_KEYS.has(key.toUpperCase())) continue;
+    clientEnv[key] = value;
+  }
+  return clientEnv;
+}
 
 export interface ContainerExecResult {
   exitCode: number | null;
@@ -92,7 +128,11 @@ function toContainerSubpath(root: string, target: string): string {
 export function filterContainerEnv(env: Record<string, string>): Record<string, string> {
   const filtered: Record<string, string> = {};
   for (const [key, value] of Object.entries(env)) {
-    if (HOST_OS_ENV_VARS.has(key.toUpperCase())) continue;
+    const upper = key.toUpperCase();
+    // Strip protected host client keys as well as OS vars before building
+    // docker/podman run args so -e DOCKER_HOST / -e HOME etc. are never
+    // emitted (which would forward host values from clientEnv into the container).
+    if (HOST_OS_ENV_VARS.has(upper) || PROTECTED_CLIENT_ENV_KEYS.has(upper)) continue;
     if (!VALID_ENV_KEY.test(key)) continue;
     filtered[key] = value;
   }
@@ -158,6 +198,7 @@ export class ContainerBackend implements ExecutionBackend {
   private readonly exec: (file: string, args: string[], options: ExecaOptions) => Promise<ContainerExecResult>;
   private readonly findExecutable: (command: string, env: Record<string, string>) => string | null;
   private readonly resolveRealPath: (target: string) => Promise<string>;
+  private readonly usesDefaultRealPath: boolean;
   private readonly cleanupTimeoutMs: number;
   private readonly nameGenerator: () => string;
   private readonly activeContainers = new Set<string>();
@@ -176,6 +217,7 @@ export class ContainerBackend implements ExecutionBackend {
     this.limits = options.limits;
     this.exec = options.exec ?? defaultExec;
     this.findExecutable = options.findExecutable ?? resolveExecutable;
+    this.usesDefaultRealPath = options.resolveRealPath === undefined;
     this.resolveRealPath = options.resolveRealPath ?? ((target) => realpath(target));
     this.cleanupTimeoutMs = options.cleanupTimeoutMs ?? 5000;
     this.nameGenerator = options.nameGenerator ?? defaultContainerName;
@@ -193,6 +235,8 @@ export class ContainerBackend implements ExecutionBackend {
     let info: ContainerExecResult;
     try {
       info = await this.exec(this.name, ["info"], {
+        env: buildContainerClientEnv(process.env),
+        extendEnv: false,
         timeout: 15000,
         reject: false,
         maxBuffer: 10 * 1024 * 1024,
@@ -243,6 +287,9 @@ export class ContainerBackend implements ExecutionBackend {
     }
 
     const resolved = resolveInWorkspace(baseCwd, stepCwd);
+    if (this.usesDefaultRealPath) {
+      await resolveInWorkspaceReal(baseCwd, stepCwd);
+    }
     try {
       const realTarget = await this.resolveRealPath(resolved);
       if (!isPathInside(realWorkspace, realTarget)) {
@@ -252,6 +299,24 @@ export class ContainerBackend implements ExecutionBackend {
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code;
       if (code !== "ENOENT" && code !== "ENOTDIR") throw err;
+    }
+    let current = resolved;
+    for (;;) {
+      const parent = path.dirname(current);
+      if (parent === current || !isPathInside(workspaceDir, current)) break;
+      try {
+        const realAncestor = await this.resolveRealPath(current);
+        if (!isPathInside(realWorkspace, realAncestor)) {
+          throw new Error("Refusing to use a cwd outside the workspace: " + stepCwd);
+        }
+        const suffix = path.relative(current, resolved);
+        const mapped = suffix ? path.join(realAncestor, suffix) : realAncestor;
+        return { mountSource, containerCwd: toContainerSubpath(realWorkspace, mapped) };
+      } catch (ancestorErr) {
+        const ancestorCode = (ancestorErr as NodeJS.ErrnoException).code;
+        if (ancestorCode !== "ENOENT" && ancestorCode !== "ENOTDIR") throw ancestorErr;
+      }
+      current = parent;
     }
     return { mountSource, containerCwd: toContainerSubpath(workspaceDir, resolved) };
   }
@@ -283,6 +348,8 @@ export class ContainerBackend implements ExecutionBackend {
   private async forceRemoveContainer(name: string): Promise<void> {
     try {
       await this.exec(this.name, ["rm", "-f", name], {
+        env: buildContainerClientEnv(process.env),
+        extendEnv: false,
         timeout: this.cleanupTimeoutMs,
         reject: false,
         maxBuffer: 1024 * 1024,
@@ -337,15 +404,11 @@ export class ContainerBackend implements ExecutionBackend {
       env: mergedEnv
     });
 
-    const clientEnv: Record<string, string> = {};
-    for (const key of ["PATH", "Path", "HOME", "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "CONTAINER_HOST", "XDG_RUNTIME_DIR", "SystemRoot", "WINDIR", "TEMP", "TMP", "PATHEXT", "COMSPEC", "USERPROFILE", "APPDATA", "LOCALAPPDATA"]) {
-      const value = process.env[key];
-      if (value !== undefined) clientEnv[key] = value;
-    }
-    Object.assign(clientEnv, mergedEnv);
+    const clientEnv = buildContainerClientEnv(process.env, mergedEnv);
 
     const execaOptions: ExecaOptions = {
       env: clientEnv,
+      extendEnv: false,
       timeout: timeoutMs,
       killSignal: "SIGTERM",
       forceKillAfterDelay: 5000,

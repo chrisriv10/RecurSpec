@@ -211,6 +211,93 @@ describe("ContainerBackend execution, containment, and cleanup", () => {
       expect(call.args).toContain("SECRET_KEY");
       expect(call.args.join(" ")).not.toContain("s3cr3t-val");
       expect((call.options.env as Record<string, string>)["SECRET_KEY"]).toBe("s3cr3t-val");
+      expect(call.options.extendEnv).toBe(false);
+    }
+  });
+
+  it("isolates host client env with extendEnv: false and strips protected host keys before -e args", async () => {
+    const prevSecret = process.env["RECURSPEC_HOST_ONLY_SECRET"];
+    const prevDockerHost = process.env["DOCKER_HOST"];
+    const prevHome = process.env["HOME"];
+    process.env["RECURSPEC_HOST_ONLY_SECRET"] = "do-not-leak";
+    process.env["DOCKER_HOST"] = "unix:///var/run/docker.sock";
+    process.env["HOME"] = "/home/host-user";
+    try {
+      const fake = makeFakeExec(async () => OK);
+      const backend = new ContainerBackend({
+        runtime: "docker",
+        image: "node:22-alpine",
+        exec: fake.exec,
+        findExecutable: () => "/usr/bin/docker",
+        resolveRealPath: async (p) => p,
+        nameGenerator: () => "recurspec-env-guard"
+      });
+      await backend.preflight();
+      await backend.runStep(
+        {
+          command: "node",
+          args: ["-v"],
+          env: {
+            DOCKER_HOST: "tcp://evil.invalid:2375",
+            DOCKER_CONTEXT: "evil",
+            DOCKER_CONFIG: "/tmp/evil",
+            CONTAINER_HOST: "tcp://evil.invalid:2376",
+            PATH: "/tmp/evil-bin",
+            HOME: "/tmp/evil-home",
+            APP_SECRET: "in-env-only"
+          }
+        },
+        { workspaceDir: "/tmp/rs-ws", cwd: "/tmp/rs-ws", defaultTimeoutMs: 5000 }
+      );
+
+      const preflightCall = fake.calls[0] as RecordedCall;
+      expect(preflightCall.options.extendEnv).toBe(false);
+      expect((preflightCall.options.env as Record<string, string>)["RECURSPEC_HOST_ONLY_SECRET"]).toBeUndefined();
+
+      const runCall = fake.calls[1] as RecordedCall;
+      const runEnv = runCall.options.env as Record<string, string>;
+      expect(runCall.options.extendEnv).toBe(false);
+      expect(runEnv["RECURSPEC_HOST_ONLY_SECRET"]).toBeUndefined();
+      expect(runEnv["DOCKER_HOST"]).toBe("unix:///var/run/docker.sock");
+      expect(runEnv["DOCKER_CONTEXT"]).not.toBe("evil");
+      expect(runEnv["DOCKER_CONFIG"]).not.toBe("/tmp/evil");
+      expect(runEnv["CONTAINER_HOST"]).not.toBe("tcp://evil.invalid:2376");
+      expect(runEnv["PATH"]).not.toBe("/tmp/evil-bin");
+      expect(runEnv["HOME"]).toBe("/home/host-user");
+      expect(runEnv["APP_SECRET"]).toBe("in-env-only");
+      for (const forbidden of ["DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "CONTAINER_HOST", "PATH", "HOME"]) {
+        expect(runCall.args).not.toContain(forbidden);
+      }
+      expect(runCall.args).toContain("-e");
+      expect(runCall.args).toContain("APP_SECRET");
+      expect(runCall.args.join(" ")).not.toContain("in-env-only");
+
+      // Also verify forceRemoveContainer() passes extendEnv: false without host secrets.
+      const timeoutFake = makeFakeExec(async (_file, args) =>
+        args[0] === "run" ? { exitCode: null, stdout: "", stderr: "", timedOut: true } : OK
+      );
+      const timeoutBackend = new ContainerBackend({
+        runtime: "docker",
+        image: "node:22-alpine",
+        exec: timeoutFake.exec,
+        resolveRealPath: async (p) => p,
+        nameGenerator: () => "recurspec-rm-guard"
+      });
+      await timeoutBackend.runStep(
+        { command: "node", args: ["-v"] },
+        { workspaceDir: "/tmp/rs-ws", cwd: "/tmp/rs-ws", defaultTimeoutMs: 5000 }
+      );
+      const rmCall = timeoutFake.calls[1] as RecordedCall;
+      expect(rmCall.args).toEqual(["rm", "-f", "recurspec-rm-guard"]);
+      expect(rmCall.options.extendEnv).toBe(false);
+      expect((rmCall.options.env as Record<string, string>)["RECURSPEC_HOST_ONLY_SECRET"]).toBeUndefined();
+    } finally {
+      if (prevSecret === undefined) delete process.env["RECURSPEC_HOST_ONLY_SECRET"];
+      else process.env["RECURSPEC_HOST_ONLY_SECRET"] = prevSecret;
+      if (prevDockerHost === undefined) delete process.env["DOCKER_HOST"];
+      else process.env["DOCKER_HOST"] = prevDockerHost;
+      if (prevHome === undefined) delete process.env["HOME"];
+      else process.env["HOME"] = prevHome;
     }
   });
 
@@ -375,6 +462,43 @@ describe("ContainerBackend execution, containment, and cleanup", () => {
       exec: async () => ({ exitCode: 1, stdout: "", stderr: "cannot connect to socket", timedOut: false })
     });
     await expect(unreachable.preflight()).rejects.toThrow(/is not reachable.*cannot connect to socket/s);
+  });
+
+  it("rejects container step.cwd with nonexistent child or dangling symlink escaping workspace", async () => {
+    const base = await mkdtemp(path.join(tmpdir(), "rs-cb-sym-"));
+    const ws = path.join(base, "ws");
+    const outside = path.join(base, "outside");
+    try {
+      await mkdir(ws, { recursive: true });
+      await mkdir(outside, { recursive: true });
+      const linkType = process.platform === "win32" ? "junction" : "dir";
+      await symlink(outside, path.join(ws, "escape"), linkType);
+      const fake = makeFakeExec(async () => OK);
+      const backend = new ContainerBackend({ runtime: "docker", image: "node:22-alpine", exec: fake.exec });
+      await expect(
+        backend.runStep(
+          { command: "node", cwd: "escape/does-not-exist" },
+          { workspaceDir: ws, cwd: ws, defaultTimeoutMs: 5000 }
+        )
+      ).rejects.toThrow(/outside the workspace/);
+      expect(fake.calls).toHaveLength(0);
+
+      // Test dangling symlink pointing outside workspace where OS allows file symlinks.
+      try {
+        await symlink(path.join(outside, "missing-dir"), path.join(ws, "dangling"), "dir");
+        await expect(
+          backend.runStep(
+            { command: "node", cwd: "dangling" },
+            { workspaceDir: ws, cwd: ws, defaultTimeoutMs: 5000 }
+          )
+        ).rejects.toThrow(/outside the workspace/);
+        expect(fake.calls).toHaveLength(0);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "EPERM") throw err;
+      }
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
   });
 
   it("emits networkWarning only when backend cannot enforce network: deny", () => {

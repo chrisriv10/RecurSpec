@@ -95,6 +95,20 @@ describe("checkFiles", () => {
         applyWorkspaceSpec(ws, base, { write: { "escape/pwned.txt": "nope" } })
       ).rejects.toThrow(/outside the workspace/);
 
+      await expect(
+        applyWorkspaceSpec(ws, base, { root: "escape" })
+      ).rejects.toThrow(/outside the workspace/);
+
+      const proj = path.join(base, "proj");
+      await mkdir(proj, { recursive: true });
+      await symlink(outside, path.join(proj, "out-link"), linkType);
+      await expect(
+        applyWorkspaceSpec(ws, proj, { copy: ["out-link"] })
+      ).rejects.toThrow(/outside the project directory/);
+      await expect(
+        applyWorkspaceSpec(ws, proj, { copy: ["out-link/secret.txt"] })
+      ).rejects.toThrow(/outside the project directory/);
+
       // Also test dangling file symlinks where supported without elevated privileges.
       const danglingLink = path.join(ws, "dangling.txt");
       try {
