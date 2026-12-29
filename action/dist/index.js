@@ -66441,7 +66441,7 @@ function isColorSupported(env = process.env) {
 }
 function statusLine(c3, colors) {
   const ok = c3.status === "PASS";
-  const mark = ok ? "\xE2\u0153\u201C" : "\xE2\u0153\u2014";
+  const mark = ok ? "\u2713" : "\u2717";
   const title = c3.description ?? c3.name;
   if (!colors) return mark + " " + title;
   return ok ? import_picocolors.default.green(mark + " " + title) : import_picocolors.default.red(mark + " " + title);
@@ -66452,7 +66452,7 @@ function chainLine(c3) {
     parts.push([step.command, ...step.args].join(" "));
   }
   if (c3.verifyOk && c3.status === "PASS" && c3.completion.mode === "retry") parts.push(c3.originalCommand);
-  return "  " + parts.join(" \xE2\u2020\u2019 ");
+  return "  " + parts.join(" \u2192 ");
 }
 function renderTerminal(result, options = {}) {
   const colors = isColorSupported();

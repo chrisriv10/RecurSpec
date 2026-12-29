@@ -10,7 +10,7 @@ export function isColorSupported(env: NodeJS.ProcessEnv = process.env): boolean 
 
 function statusLine(c: CaseResult, colors: boolean): string {
   const ok = c.status === "PASS";
-  const mark = ok ? "âœ“" : "âœ—";
+  const mark = ok ? "✓" : "✗";
   const title = c.description ?? c.name;
   if (!colors) return mark + " " + title;
   return ok ? pc.green(mark + " " + title) : pc.red(mark + " " + title);
@@ -24,7 +24,7 @@ function chainLine(c: CaseResult): string {
   // Only retry recovery reruns the original command; goal/custom verdicts
   // must not invent a trailing retry edge.
   if (c.verifyOk && c.status === "PASS" && c.completion.mode === "retry") parts.push(c.originalCommand);
-  return "  " + parts.join(" â†’ ");
+  return "  " + parts.join(" → ");
 }
 
 export function renderTerminal(result: RunResult, options: { verbose?: boolean; version?: string } = {}): string {
