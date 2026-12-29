@@ -483,6 +483,40 @@ describe("recovery placeholders and custom deterministic extractors", () => {
     expect(result.recoverySteps).toHaveLength(0);
   });
 
+  it.each([
+    { first: "passing advice", exitCode: 0, explicit: false },
+    { first: "failing advice", exitCode: 1, explicit: false },
+    { first: "a failed explicit step", exitCode: 1, explicit: true }
+  ])("uses the custom pattern and named group after $first", async ({ exitCode, explicit }) => {
+    const script = `
+      import fs from "node:fs";
+      const mode = process.argv[2];
+      if (mode === "original") {
+        if (fs.existsSync("ready")) process.exit(0);
+        console.error("NEXT[1] node fake.mjs prepare");
+        process.exit(1);
+      }
+      if (mode === "prepare") {
+        console.log("NEXT[2] node fake.mjs finish");
+        process.exit(${exitCode});
+      }
+      if (mode === "finish") fs.writeFileSync("ready", "");
+    `;
+    const result = await fakeCase(script, {
+      name: "custom-extract-follow-up",
+      recovery: {
+        maxHops: 2,
+        steps: explicit ? [{ command: process.execPath, args: ["fake.mjs", "prepare"] }] : undefined,
+        extract: { pattern: "NEXT\\[(\\d+)\\] (?<action>.+)", group: "action" }
+      }
+    });
+    expect(result.status).toBe("PASS");
+    expect(result.recoverySteps.map((step) => step.args)).toEqual([
+      ["fake.mjs", "prepare"],
+      ["fake.mjs", "finish"]
+    ]);
+  });
+
   it("supports custom deterministic regex extraction and redacts secret placeholder values", async () => {
     const secretVal = "PLACEHOLDER_SECRET_8841";
     const script =

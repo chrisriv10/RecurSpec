@@ -1,8 +1,7 @@
 import { parseDuration } from "../config/duration.js";
 import { checkExitCode, checkStream } from "../assertions/output.js";
-import { runAgentHygieneChecks } from "../agent/hygiene.js";
+import { extractAdviceForCase, runAgentHygieneChecks } from "../agent/hygiene.js";
 import { deriveRecoveryPlan, parseStructuredContract } from "../recovery/engine.js";
-import { extractFromStreams } from "../recovery/extractor.js";
 import { findUnboundInAdvice, substitutePlaceholders } from "../recovery/placeholders.js";
 import { rankCandidates, selectCandidate, buildDecision } from "../recovery/ranking.js";
 import { checkCommandSafety } from "../safety/command-check.js";
@@ -568,9 +567,7 @@ export async function runCase(
       }
 
       const extractFollowUps = (): { ranked: ExtractedAdvice[]; selected: ReturnType<typeof selectCandidate> } => {
-        const followUps = extractFromStreams(outcome.result.stdout, outcome.result.stderr, {
-          mode: kase.recovery?.extract?.mode ?? "command"
-        });
+        const followUps = extractAdviceForCase(kase, outcome.result.stdout, outcome.result.stderr);
         const ranked = rankCandidates(followUps, {
           prefer: kase.recovery?.prefer ?? ["stderr", "stdout"],
           originalCommand: kase.run.command
@@ -765,9 +762,7 @@ export async function runCase(
         return finishWithTeardown("TIMEOUT");
       }
       if (outcome.result.exitCode !== 0) {
-        const followUps = extractFromStreams(outcome.result.stdout, outcome.result.stderr, {
-          mode: kase.recovery?.extract?.mode ?? "command"
-        });
+        const followUps = extractAdviceForCase(kase, outcome.result.stdout, outcome.result.stderr);
         const ranked = rankCandidates(followUps, {
           prefer: kase.recovery?.prefer ?? ["stderr", "stdout"],
           originalCommand: kase.run.command

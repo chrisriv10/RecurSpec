@@ -65441,9 +65441,7 @@ async function runCase(config2, kase, ctx) {
         return "TIMEOUT";
       }
       const extractFollowUps = () => {
-        const followUps = extractFromStreams(outcome.result.stdout, outcome.result.stderr, {
-          mode: kase.recovery?.extract?.mode ?? "command"
-        });
+        const followUps = extractAdviceForCase(kase, outcome.result.stdout, outcome.result.stderr);
         const ranked2 = rankCandidates(followUps, {
           prefer: kase.recovery?.prefer ?? ["stderr", "stdout"],
           originalCommand: kase.run.command
@@ -65619,9 +65617,7 @@ async function runCase(config2, kase, ctx) {
         return finishWithTeardown("TIMEOUT");
       }
       if (outcome.result.exitCode !== 0) {
-        const followUps = extractFromStreams(outcome.result.stdout, outcome.result.stderr, {
-          mode: kase.recovery?.extract?.mode ?? "command"
-        });
+        const followUps = extractAdviceForCase(kase, outcome.result.stdout, outcome.result.stderr);
         const ranked = rankCandidates(followUps, {
           prefer: kase.recovery?.prefer ?? ["stderr", "stdout"],
           originalCommand: kase.run.command
