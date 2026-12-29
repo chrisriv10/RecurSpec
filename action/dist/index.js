@@ -64354,20 +64354,22 @@ var RecoveryGraph = class {
 var ALWAYS_PASSTHROUGH = ["PATH"];
 var POSIX_PASSTHROUGH = ["HOME", "TMPDIR"];
 var WINDOWS_PASSTHROUGH = ["SystemRoot", "WINDIR", "TEMP", "TMP", "PATHEXT", "COMSPEC"];
+function buildHostEnv(parent = process.env) {
+  const env = {};
+  for (const name of ALWAYS_PASSTHROUGH) {
+    const value = parent[name];
+    if (value !== void 0) env[name] = value;
+  }
+  const osVars = process.platform === "win32" ? WINDOWS_PASSTHROUGH : POSIX_PASSTHROUGH;
+  for (const name of osVars) {
+    const value = parent[name];
+    if (value !== void 0 && env[name] === void 0) env[name] = value;
+  }
+  return env;
+}
 function buildCaseEnv(config2, kase, parent = process.env, options = {}) {
   const includeHostVars = options.includeHostVars ?? true;
-  const env = {};
-  if (includeHostVars) {
-    for (const name of ALWAYS_PASSTHROUGH) {
-      const value = parent[name];
-      if (value !== void 0) env[name] = value;
-    }
-    const osVars = process.platform === "win32" ? WINDOWS_PASSTHROUGH : POSIX_PASSTHROUGH;
-    for (const name of osVars) {
-      const value = parent[name];
-      if (value !== void 0 && env[name] === void 0) env[name] = value;
-    }
-  }
+  const env = includeHostVars ? buildHostEnv(parent) : {};
   Object.assign(env, config2.defaults?.env ?? {});
   for (const name of kase.inheritEnv ?? []) {
     const value = parent[name];
