@@ -124,6 +124,7 @@ function candidateLines(c: CaseResult): string[] {
         candidate.source + " line " + candidate.line + " (" + patternLabel(candidate.pattern) + ")";
       lines.push("       source: " + origin);
       lines.push("       ranking: " + candidate.reason);
+      if (candidate.rank_reason) lines.push("       rank_reason: " + candidate.rank_reason);
     }
   }
   if (c.safetyEvaluations.length > 0) {
@@ -158,7 +159,8 @@ function humanDetail(c: CaseResult): string {
       });
       const n = c.extractedAdvice.length;
       const head = n === 1 ? "1 plausible recovery instruction:" : n + " equally plausible recovery instructions:";
-      const evidence = c.decision?.evidence ? "\n\nWhy execution was refused: " + c.decision.evidence + "." : "";
+      const rationale = c.decision?.ambiguity_reason ?? c.decision?.evidence;
+      const evidence = rationale ? "\n\nWhy execution was refused: " + rationale + "." : "";
       return head + "\n\n" + items.join("\n") + evidence + "\n\nRecurSpec will not guess between equally ranked recovery paths.";
     }
     case "BLOCKED_RECOVERY":
