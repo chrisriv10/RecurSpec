@@ -231,4 +231,38 @@ describe("reporters", () => {
     const empty = buildRunResult([invalid], []);
     expect(empty.summary.recoveryRate).toBeNull();
   });
+
+  it("terminal surfaces ambiguity_reason, falls back to evidence, and shows rank_reason when verbose", () => {
+    const advice = [
+      { command: "git", args: ["checkout", "main"], raw: "git checkout main", source: "stderr", line: 2, confidence: 0.85, pattern: "hint-colon" },
+      { command: "git", args: ["switch", "main"], raw: "git switch main", source: "stderr", line: 3, confidence: 0.85, pattern: "hint-colon" }
+    ];
+    const candidate = {
+      command: "git", args: ["checkout", "main"], source: "stderr", line: 2,
+      pattern: "hint-colon", confidence: 0.85, rank: 1, selected: false,
+      reason: "confidence 0.85", rank_reason: "hint-colon, stderr line 2; confidence 0.85"
+    };
+    const withReason = stubCase({
+      name: "ambiguous-reason", status: "AMBIGUOUS_RECOVERY", extractedAdvice: advice,
+      decision: { kind: "ambiguous", evidence: "fallback evidence", ambiguity_reason: "equally confident candidates (0.85 vs 0.85)", candidates: [candidate] }
+    });
+    const text = renderTerminal(buildRunResult([withReason], []), { version: "0.1.0", verbose: true });
+    expect(text).toContain("Why execution was refused: equally confident candidates (0.85 vs 0.85).");
+    expect(text).toContain("ranking: confidence 0.85");
+    expect(text).toContain("rank_reason: hint-colon, stderr line 2; confidence 0.85");
+
+    const evidenceOnly = stubCase({
+      name: "ambiguous-evidence", status: "AMBIGUOUS_RECOVERY", extractedAdvice: advice,
+      decision: { kind: "ambiguous", evidence: "three exclusive options", candidates: [] }
+    });
+    expect(renderTerminal(buildRunResult([evidenceOnly], []), { version: "0.1.0" }))
+      .toContain("Why execution was refused: three exclusive options.");
+
+    const neither = stubCase({
+      name: "ambiguous-neither", status: "AMBIGUOUS_RECOVERY", extractedAdvice: advice,
+      decision: { kind: "ambiguous", candidates: [] }
+    });
+    expect(renderTerminal(buildRunResult([neither], []), { version: "0.1.0" }))
+      .not.toContain("Why execution was refused:");
+  });
 });
