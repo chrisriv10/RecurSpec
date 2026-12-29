@@ -46,7 +46,7 @@ program
         format: options.format,
         verbose: options.verbose,
         failFast: options.failFast,
-        seed: options.seed === undefined ? undefined : Number(options.seed),
+        seed: options.seed,
         debug: options.debug,
         dryRun: options.dryRun,
         backend: options.backend,
